@@ -76,6 +76,7 @@ from ditado_audio import (
 )
 from ditado_chat import AgentChatWindow
 from ditado_desktop import DesktopTextAccess
+import ditado_diag
 from ditado_notification import ResultNotification
 from ditado_quick_correction import (
     CorrectionGesture, QuickCorrectionDialog, CORRECTION_GESTURES, DEFAULT_CORRECTION_GESTURE,
@@ -399,6 +400,7 @@ class FloatingOverlay:
         action_label=None,
         on_action=None,
     ):
+        ditado_diag.log("overlay_show", state=state, since_press=ditado_diag.since_press_ms(), by=ditado_diag.caller())
         self.state = state
         self.canvas.itemconfigure(self.title_id, text=title)
         self.canvas.itemconfigure(self.subtitle_id, text=subtitle)
@@ -442,6 +444,8 @@ class FloatingOverlay:
         self.root.after(0, action)
 
     def hide(self):
+        if self.visible:
+            ditado_diag.log("overlay_hide", by=ditado_diag.caller())
         self.visible = False
         self.state = "hidden"
         self.level = 0.0
@@ -648,6 +652,7 @@ class DitadoLocalApp:
 
         self.root.protocol("WM_DELETE_WINDOW", self._hide_main_window)
         self.root.after(50, self._process_events)
+        ditado_diag.start_watchdog(threading.get_ident())
         self.root.after(450, self._poll_clipboard)
         self.root.after(700, self._refresh_lazy_views)
         self.root.after(250, self._start_ollama_probe)
@@ -2211,6 +2216,13 @@ class DitadoLocalApp:
         )
 
     def _refresh_audio_devices(self, force=False):
+        _t = time.perf_counter()
+        try:
+            self._refresh_audio_devices_inner(force)
+        finally:
+            ditado_diag.step("refresh_devices" + ("_forced" if force else ""), _t)
+
+    def _refresh_audio_devices_inner(self, force=False):
         sd.stop()
         # Restarting PortAudio re-probes every audio driver, including Bluetooth
         # hands-free ones, which can switch a Bluetooth speaker to call mode. Only
@@ -2728,6 +2740,7 @@ class DitadoLocalApp:
         if (chat and chat.is_open() and not chat.loading
                 and self.agent_chat_profile_path == str(self.history.path)):
             chat.prefill(text)
+            ditado_diag.log("chat_deiconify", by=ditado_diag.caller())
             chat.window.deiconify()
             chat._focus_input()
         else:
@@ -3818,6 +3831,7 @@ class DitadoLocalApp:
                 self.dictation_chord_active = True
                 self.dictation_hotkey_session = session_id
                 self.latest_dictation_hotkey_session = session_id
+                ditado_diag.mark_press("dictation")
                 self.events.put(("start", ("dictation", session_id)))
         elif (
             key in self.LEFT_AGENT_KEYS
@@ -3829,6 +3843,7 @@ class DitadoLocalApp:
             session_id = self._next_hotkey_session()
             self.agent_chord_active = True
             self.agent_hotkey_session = session_id
+            ditado_diag.mark_press("agent")
             self.events.put(("start", ("agent", session_id)))
 
     def _on_key_release(self, key, injected=False):
@@ -3839,12 +3854,14 @@ class DitadoLocalApp:
             self.dictation_chord_active = False
             self.dictation_hotkey_session = None
             if session_id is not None:
+                ditado_diag.log("release", mode="dictation", held_ms=ditado_diag.since_press_ms())
                 self.events.put(("stop", ("dictation", session_id)))
         if self.agent_chord_active and key in self.LEFT_AGENT_KEYS:
             session_id = self.agent_hotkey_session
             self.agent_chord_active = False
             self.agent_hotkey_session = None
             if session_id is not None:
+                ditado_diag.log("release", mode="agent", held_ms=ditado_diag.since_press_ms())
                 self.events.put(("stop", ("agent", session_id)))
         self.keys_down.discard(key)
 
@@ -3874,12 +3891,19 @@ class DitadoLocalApp:
             self.audio_chunks = []
             self.audio_capture_errors = 0
             self.current_level = 0.0
+            _t = time.perf_counter()
             self._begin_text_capture(mode)
+            ditado_diag.step("begin_text_capture", _t)
+            _t = time.perf_counter()
             if bool(self.mute_playback_while_recording.get()):
                 self.playback_mute.mute_for_recording()
+            ditado_diag.step("mute", _t)
+            _t = time.perf_counter()
             device, self.stream = self._open_input_stream_with_recovery()
+            ditado_diag.step("open_stream", _t)
             self.input_sample_rate = device["sample_rate"]
             self.recording = True
+            ditado_diag.log("recording", mode=mode, since_press=ditado_diag.since_press_ms())
 
             if mode == "agent_chat":
                 self.agent_selection_cancelled.set()
@@ -3939,6 +3963,8 @@ class DitadoLocalApp:
     def _capture_audio(self, indata, _frames, _time_info, _status):
         if _status:
             self.audio_capture_errors = getattr(self, "audio_capture_errors", 0) + 1
+        if not self.audio_chunks:
+            ditado_diag.first_audio()
         channel = indata[:, 0].copy()
         self.audio_chunks.append(channel)
         rms = float(np.sqrt(np.mean(np.square(channel)))) if channel.size else 0.0
@@ -4003,6 +4029,7 @@ class DitadoLocalApp:
     def stop_recording(self):
         if not self.recording:
             return
+        ditado_diag.log("stop_recording", mode=getattr(self, "recording_mode", None), since_press=ditado_diag.since_press_ms())
         self.active_hotkey_session = None
         self.wake_endpoint = None
         self.recording = False
@@ -4578,6 +4605,7 @@ class DitadoLocalApp:
             ).pack()
 
     def _open_agent_chat(self, entry):
+        ditado_diag.log("chat_open_existing", by=ditado_diag.caller())
         conversation = normalize_agent_conversation(entry.get("conversation"))
         entry_id = entry.get("id")
         if conversation is None or not isinstance(entry_id, str):
@@ -4650,6 +4678,7 @@ class DitadoLocalApp:
             self.agent_chat_window.show_error(error)
 
     def _open_new_agent_chat(self, initial_text=""):
+        ditado_diag.log("chat_open_new", by=ditado_diag.caller())
         if self.recording or self.processing:
             self.status.set("Aguarde a gravação ou processamento atual para abrir uma nova conversa.")
             return
@@ -4907,6 +4936,7 @@ class DitadoLocalApp:
             return False
 
     def _show_error(self, message):
+        ditado_diag.log("error_msg", text=repr(str(message)[:120]))
         self.agent_selection_cancelled.set()
         self.recording = False
         self.processing = False
@@ -4922,6 +4952,7 @@ class DitadoLocalApp:
         self.root.after(2800, self.overlay.hide)
 
     def _process_events(self):
+        ditado_diag.beat()
         if ctypes.windll.kernel32.WaitForSingleObject(SHOW_EVENT_HANDLE, 0) == WAIT_OBJECT_0:
             ctypes.windll.kernel32.ResetEvent(SHOW_EVENT_HANDLE)
             self._show_main_window()
@@ -4930,6 +4961,8 @@ class DitadoLocalApp:
                 event, payload = self.events.get_nowait()
             except queue.Empty:
                 break
+            if event not in {"selection_captured"}:
+                ditado_diag.log("event", name=event, since_press=ditado_diag.since_press_ms())
             if event == "start":
                 mode, session_id = payload
                 cancelled_sessions = getattr(
@@ -5123,9 +5156,11 @@ class DitadoLocalApp:
                 pass
 
     def _hide_main_window(self):
+        ditado_diag.log("main_hide", by=ditado_diag.caller())
         self.root.withdraw()
 
     def _show_main_window(self):
+        ditado_diag.log("main_show", by=ditado_diag.caller())
         self.root.deiconify()
         self.root.lift()
         self.root.attributes("-topmost", True)

@@ -368,6 +368,8 @@ class AgentChatWindow:
     def close(self):
         if self.closed:
             return
+        import ditado_diag
+        ditado_diag.log("chat_close", by=ditado_diag.caller())
         self.closed = True
         if self.on_close:
             self.on_close()
