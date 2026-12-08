@@ -8,7 +8,7 @@ from ditado_theme import APP_COLORS, app_font
 
 
 class AgentChatWindow:
-    def __init__(self, root, conversation, on_send, on_copy, on_voice=None, on_close=None):
+    def __init__(self, root, conversation, on_send, on_copy, on_voice=None, on_close=None, on_open_fynd=None):
         normalized = normalize_agent_conversation(conversation)
         if conversation is not None and normalized is None:
             raise ValueError("Esta conversa não tem contexto válido para continuar.")
@@ -18,6 +18,7 @@ class AgentChatWindow:
         self.on_copy = on_copy
         self.on_voice = on_voice
         self.on_close = on_close
+        self.on_open_fynd = on_open_fynd
         self.recording = False
         self.loading = False
         self.closed = False
@@ -55,12 +56,13 @@ class AgentChatWindow:
         icon.pack(side="left", padx=(16, 12), pady=14)
         title_group = ctk.CTkFrame(header, fg_color="transparent")
         title_group.pack(side="left", fill="x", expand=True, pady=12)
-        ctk.CTkLabel(
+        self.title_label = ctk.CTkLabel(
             title_group,
             text="Agente local",
             text_color=APP_COLORS["text_strong"],
             font=app_font(18, "bold"),
-        ).pack(anchor="w")
+        )
+        self.title_label.pack(anchor="w")
         ctk.CTkLabel(
             title_group,
             text="Converse por voz ou texto, sem precisar selecionar nada.",
@@ -149,6 +151,20 @@ class AgentChatWindow:
             command=self.submit,
         )
         self.send_button.pack(side="right")
+        self.fynd_button = ctk.CTkButton(
+            action_row,
+            text="Abrir no Fynd",
+            width=120,
+            height=34,
+            corner_radius=10,
+            fg_color=APP_COLORS["primary_tint"],
+            hover_color=APP_COLORS["surface_hover"],
+            border_width=1,
+            border_color=APP_COLORS["primary"],
+            text_color=APP_COLORS["primary"],
+            font=app_font(11, "bold"),
+            command=self._open_fynd,
+        )
         self.voice_button = ctk.CTkButton(
             attachment_row, text="Falar", height=28, width=100,
             command=self._toggle_voice,
@@ -175,12 +191,25 @@ class AgentChatWindow:
         self.input.see("end")
         self.status_label.configure(text="Edite · Ctrl + Enter para enviar")
 
+    def is_fynd(self):
+        return (self.conversation or {}).get("kind") == "fynd"
+
+    def _open_fynd(self):
+        if self.on_open_fynd and self.is_fynd():
+            self.on_open_fynd(self.conversation)
+
     def _render_messages(self):
         for child in self.messages_frame.winfo_children():
             child.destroy()
+        self.title_label.configure(text="Fynd" if self.is_fynd() else "Agente local")
+        if self.is_fynd() and self.on_open_fynd:
+            self.fynd_button.pack(side="left")
+        else:
+            self.fynd_button.pack_forget()
         if self.conversation is None:
             ctk.CTkLabel(self.messages_frame, text="Como posso ajudar?\nDigite abaixo ou clique em Falar.",
                          text_color=APP_COLORS["text_muted"], font=app_font(13)).pack(padx=16, pady=28)
+        assistant_label = "Fynd" if (self.conversation or {}).get("kind") == "fynd" else "Agente"
         for message in (self.conversation or {}).get("messages", []):
             is_user = message["role"] == "user"
             row = ctk.CTkFrame(self.messages_frame, fg_color="transparent")
@@ -208,7 +237,7 @@ class AgentChatWindow:
             )
             ctk.CTkLabel(
                 bubble,
-                text="Você" if is_user else "Agente",
+                text="Você" if is_user else assistant_label,
                 text_color=(
                     APP_COLORS["accent"]
                     if is_user

@@ -228,6 +228,30 @@ travessões ou hífens como separadores no meio das frases. A normalização fun
 também com a revisão gramatical desligada ou indisponível. Listas, palavras
 compostas, intervalos numéricos, links, código e JSON preservam sua pontuação.
 
+### Tarefas no Fynd
+
+Com a conta do Fynd conectada (aba `Agente`, bloco `Fynd`, botão `Conectar`), o modo
+agente cria e consulta tarefas no Fynd. Segure o atalho do agente e comece o pedido com
+`Fynd`: "Fynd, adiciona ligar pro contador amanhã às 10", "Fynd, o que eu tenho pra hoje?",
+"Fynd, desfaz". O Whisper costuma escrever `Find`, `Fin` ou `Faind`, aceitos só no começo
+do pedido. "Adiciona tarefa", "nova tarefa", "anota tarefa" e "minhas tarefas" no começo
+também valem. Não é preciso selecionar texto; com seleção, ela só vai junto em pedidos
+como "Fynd, transforma isso em tarefa" (até 2000 caracteres no total).
+
+A resposta aparece no mini chat. Enquanto ele estiver aberto, as próximas mensagens
+daquela conversa, digitadas, faladas ou pelo atalho sem seleção, vão para o Fynd, o que
+permite responder "sim" quando ele pedir confirmação. Fechar o mini chat encerra a
+conversa. O Fynd escolhe o workspace (Agencify por padrão; "no pessoal" muda), a data e
+o título.
+`Abrir no Fynd`, no mini chat e no aviso flutuante, abre a tarefa citada na resposta
+no app do Fynd instalado pelo Chrome; sem o app, abre no navegador. Só links do próprio
+Fynd são abertos.
+
+A conexão usa OAuth com PKCE pelo navegador; o Ditado aparece no Fynd como o aparelho
+"Ditado Local". Os tokens ficam no Cofre de Credenciais do Windows, entrada
+`fynd@DitadoLocal`, nunca em configuração, histórico, log ou sincronização.
+`Desconectar` revoga o acesso e apaga a entrada.
+
 ### Correções sem abrir a janela principal
 
 Selecione uma palavra ou frase e use `Ctrl + clique direito`. Clique em
@@ -338,6 +362,10 @@ idioma por configuração manual.
 - A ativação por voz começa desligada; ligada, analisa o microfone localmente sem
   gravar nem enviar áudio. Seus modelos vêm do GitHub do openWakeWord.
 - O Supabase é acessado somente depois que uma conexão é configurada na aba `Nuvem`.
+- O Fynd só recebe pedidos que começam com o gatilho do Fynd, ou que continuam uma
+  conversa com ele no mini chat, e só com a conta conectada. Vai apenas o texto já
+  transcrito localmente (mais a seleção, quando o pedido se refere a ela); o áudio
+  nunca sai do computador. Sem gatilho ou sem conta conectada, nada é enviado.
 
 Se `DITADO_OLLAMA_URL` apontar para outra máquina ou serviço, o texto será enviado para
 esse destino. O usuário é responsável pela privacidade desse endpoint.

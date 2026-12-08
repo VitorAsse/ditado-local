@@ -333,7 +333,8 @@ def normalize_agent_conversation(value):
         return None
 
     original_text = value.get("original_text")
-    free_chat = value.get("kind") == "free"
+    kind = value.get("kind")
+    free_chat = kind in ("free", "fynd")
     system_prompt = value.get("system_prompt")
     rules_context = value.get("rules_context", "")
     messages = value.get("messages")
@@ -407,8 +408,14 @@ def normalize_agent_conversation(value):
     if total_characters + attachment_text > MAX_CONVERSATION_TOTAL_CHARS or image_data > MAX_IMAGE_DATA:
         return None
 
+    fynd_state = {}
+    if kind == "fynd":
+        raw_state = value.get("fynd") if isinstance(value.get("fynd"), dict) else {}
+        fynd_state = {"fynd": {"awaiting_confirmation": bool(raw_state.get("awaiting_confirmation"))}}
+
     return {
-        **({"kind": "free"} if free_chat else {}),
+        **({"kind": kind} if free_chat else {}),
+        **fynd_state,
         **({"harness": harness} if harness is not None else {}),
         "version": AGENT_CONVERSATION_VERSION,
         "original_text": original_text,

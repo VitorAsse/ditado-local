@@ -75,6 +75,20 @@ from ditado_audio import (
     set_default_endpoint,
 )
 from ditado_chat import AgentChatWindow
+from ditado_fynd import (
+    FyndClient,
+    FyndError,
+    MemoryTokenStore,
+    WindowsCredentialStore,
+    attach_selection,
+    awaiting_confirmation,
+    fynd_conversation,
+    is_fynd_conversation,
+    latest_fynd_url,
+    open_in_fynd,
+    short_summary,
+    strip_fynd_trigger,
+)
 from ditado_desktop import DesktopTextAccess
 from ditado_notification import ResultNotification
 from ditado_quick_correction import (
@@ -501,6 +515,12 @@ class DitadoLocalApp:
             model=os.environ.get("DITADO_OLLAMA_MODEL") or self.config.get("agent_model", OLLAMA_MODEL),
             keep_alive=self.config.get("agent_keep_alive", "5m"),
         )
+        try:
+            fynd_store = WindowsCredentialStore()
+        except Exception:
+            fynd_store = MemoryTokenStore()
+        self.fynd = FyndClient(fynd_store)
+        self.fynd_connect_cancel = None
         self.playback_mute = PlaybackMuteController()
 
         self.root = ctk.CTk()
@@ -581,6 +601,7 @@ class DitadoLocalApp:
         self.status = tk.StringVar(value="Preparando transcrição e agente local...")
         self.backend_text = tk.StringVar(value=self.model_backend)
         self.agent_status_text = tk.StringVar(value=self.agent_backend)
+        self.fynd_status_text = tk.StringVar(value="")
         self.rules_status_text = tk.StringVar(value=self._rules_status())
         self.skills_status_text = tk.StringVar(value=self._skills_status())
         self.cloud_status_text = tk.StringVar(value="Nuvem ainda não configurada.")
@@ -1498,6 +1519,7 @@ class DitadoLocalApp:
         ).pack(anchor="w", padx=20, pady=(7, 18))
 
         self._build_agent_shortcut_controls(tab)
+        self._build_fynd_controls(tab)
         examples = ctk.CTkFrame(
             tab,
             fg_color=APP_COLORS["surface"],
@@ -1587,6 +1609,89 @@ class DitadoLocalApp:
         self.agent_identity_aliases.pack(fill="x", padx=16, pady=4)
         ctk.CTkButton(identity_card, text="Salvar identificação", command=self._save_agent_identity).pack(anchor="e", padx=16, pady=(4, 12))
         self._refresh_agent_identity()
+
+    def _build_fynd_controls(self, tab):
+        card = ctk.CTkFrame(tab, fg_color=APP_COLORS["surface"], corner_radius=15)
+        card.pack(fill="x", padx=16, pady=(0, 12))
+        ctk.CTkLabel(card, text="Fynd", font=app_font(size=13, weight="bold")).pack(anchor="w", padx=16, pady=(12, 4))
+        ctk.CTkLabel(
+            card,
+            text=(
+                "No modo agente, comece o pedido com \"Fynd\" para criar, consultar, concluir ou "
+                "remarcar tarefas. Ex.: \"Fynd, adiciona ligar pro contador amanhã às 10\". "
+                "Só esses pedidos, e a continuação de uma conversa com o Fynd no mini chat, saem "
+                "do computador, como texto, e só com a conta conectada."
+            ),
+            wraplength=600, justify="left", font=app_font(size=10),
+        ).pack(anchor="w", padx=16)
+        row = ctk.CTkFrame(card, fg_color="transparent")
+        row.pack(fill="x", padx=16, pady=(10, 12))
+        ctk.CTkLabel(row, textvariable=self.fynd_status_text, font=app_font(size=11),
+                     text_color=APP_COLORS["text_muted"], wraplength=420, justify="left").pack(side="left")
+        self.fynd_disconnect_button = ctk.CTkButton(row, text="Desconectar", width=120, height=34,
+                                                    command=self._fynd_disconnect)
+        self.fynd_connect_button = ctk.CTkButton(row, text="Conectar", width=120, height=34,
+                                                 command=self._fynd_connect)
+        self._refresh_fynd_view()
+
+    def _refresh_fynd_view(self, message=None):
+        connecting = getattr(self, "fynd_connect_cancel", None) is not None
+        connected = self.fynd.is_connected()
+        if message is None:
+            message = ("Aguardando a aprovação no navegador..." if connecting
+                       else "Conectado ao Fynd." if connected else "Não conectado.")
+        self.fynd_status_text.set(message)
+        connect_button = getattr(self, "fynd_connect_button", None)
+        disconnect_button = getattr(self, "fynd_disconnect_button", None)
+        if connect_button is None or disconnect_button is None:
+            return
+        connect_button.pack_forget()
+        disconnect_button.pack_forget()
+        if connecting:
+            connect_button.configure(text="Cancelar")
+            connect_button.pack(side="right")
+        elif connected:
+            disconnect_button.pack(side="right")
+        else:
+            connect_button.configure(text="Conectar")
+            connect_button.pack(side="right")
+
+    def _fynd_connect(self):
+        if self.fynd_connect_cancel is not None:
+            self.fynd_connect_cancel.set()
+            return
+        cancel = threading.Event()
+        self.fynd_connect_cancel = cancel
+
+        def run():
+            try:
+                self.fynd.connect(cancel=cancel)
+                message = "Conectado ao Fynd."
+            except FyndError as error:
+                message = str(error)
+            except Exception:
+                message = "Não consegui conectar o Fynd. Tente de novo."
+            self.events.put(("fynd_status", (cancel, message)))
+
+        threading.Thread(target=run, daemon=True).start()
+        self._refresh_fynd_view()
+
+    def _fynd_disconnect(self):
+        def run():
+            try:
+                self.fynd.disconnect()
+                message = "Desconectado. Nenhum pedido vai ao Fynd."
+            except Exception as error:
+                message = str(error) if isinstance(error, FyndError) else "Não consegui desconectar o Fynd."
+            self.events.put(("fynd_status", (None, message)))
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _finish_fynd_status(self, payload):
+        cancel, message = payload
+        if cancel is not None and cancel is self.fynd_connect_cancel:
+            self.fynd_connect_cancel = None
+        self._refresh_fynd_view(message)
 
     def _build_agent_shortcut_controls(self, tab):
         card = ctk.CTkFrame(tab, fg_color=APP_COLORS["surface"], corner_radius=15)
@@ -4296,6 +4401,10 @@ class DitadoLocalApp:
                 return
 
             if mode == "agent":
+                fynd_request = self._fynd_request_for_agent(spoken_text)
+                if fynd_request is not None:
+                    self._run_fynd_from_hotkey(fynd_request, started_at)
+                    return
                 if not self.selection_ready.wait(timeout=2.0):
                     self.agent_selection_cancelled.set()
                     raise RuntimeError("Solte as teclas do atalho e tente novamente.")
@@ -4393,6 +4502,119 @@ class DitadoLocalApp:
             )
         except Exception as error:
             self.events.put(("error", str(error)))
+
+    def _fynd_request_for_agent(self, spoken_text):
+        """Pedido do atalho do agente que vai ao Fynd, ou None (segue para o Ollama)."""
+        fynd = getattr(self, "fynd", None)
+        if fynd is None:
+            return None
+        request = strip_fynd_trigger(spoken_text)
+        chat = getattr(self, "agent_chat_window", None)
+        chat_conversation = None
+        if chat is not None and not chat.closed and is_fynd_conversation(chat.conversation):
+            chat_conversation = chat.conversation
+        if request is None and chat_conversation is None:
+            return None
+        selection_ready = self.selection_ready.wait(timeout=2.0)
+        if not selection_ready:
+            self.agent_selection_cancelled.set()
+        selection = (self.agent_selected_text or "") if selection_ready else ""
+        if request is None:
+            # Continuação da conversa aberta com o Fynd: sem seleção, ou respondendo
+            # a uma confirmação pedida pelo Fynd.
+            if selection and not awaiting_confirmation(chat_conversation):
+                return None
+            request = spoken_text.strip()
+        return {
+            "text": attach_selection(request, selection),
+            "conversation": chat_conversation,
+            "entry_id": self.agent_chat_entry_id if chat_conversation else None,
+        }
+
+    def _run_fynd_from_hotkey(self, request, started_at):
+        self.events.put(("pipeline_status", (
+            "Enviando ao Fynd...", "Só este pedido sai do computador, como texto", "#38BDF8")))
+        reply = self.fynd.turn(request["text"])
+        conversation = fynd_conversation(request["conversation"], request["text"], reply)
+        self.events.put(("fynd_hotkey_reply", (
+            request["entry_id"], conversation, reply.reply,
+            time.perf_counter() - started_at, str(self.history.path))))
+
+    def _finish_fynd_hotkey_reply(self, payload):
+        entry_id, conversation, reply, elapsed, profile = payload
+        self.processing = False
+        self.status.set(f"O Fynd respondeu em {elapsed:.1f} s.")
+        self.backend_text.set(self.model_backend)
+        self.status_dot.configure(text_color="#4ADE80")
+        self.ready_badge.configure(text="PRONTO", fg_color="#173727")
+        task_url = latest_fynd_url(conversation)
+        if task_url:
+            self.overlay.show("success", "Fynd respondeu", short_summary(reply, 50), "#4ADE80",
+                              action_label="Abrir no Fynd",
+                              on_action=lambda: self._open_fynd_url(task_url))
+            self.root.after(12000, self.overlay.hide)
+        else:
+            self.overlay.show("success", "Fynd respondeu", short_summary(reply, 80), "#4ADE80")
+            self.root.after(5000, self.overlay.hide)
+        if profile != str(self.history.path):
+            return
+        chat = self.agent_chat_window
+        if (entry_id and chat and chat.is_open() and not chat.loading
+                and self.agent_chat_entry_id == entry_id
+                and self.history.update_conversation(entry_id, reply, conversation)):
+            chat.show_reply(conversation)
+        else:
+            saved_id = self.history.add(reply, "agent", conversation=conversation)
+            self._open_agent_chat({"id": saved_id, "conversation": conversation})
+        self.history_dirty = True
+
+    def _open_fynd_url(self, url=None):
+        def run():
+            try:
+                open_in_fynd(url)
+            except Exception:
+                self.events.put(("status", "Não consegui abrir o Fynd."))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _open_fynd_conversation(self, conversation):
+        self._open_fynd_url(latest_fynd_url(conversation))
+
+    def _fynd_text_for_chat(self, conversation, instruction):
+        """Texto do mini chat que vai ao Fynd, ou None (segue para o Ollama)."""
+        if getattr(self, "fynd", None) is None:
+            return None
+        request = strip_fynd_trigger(instruction)
+        if is_fynd_conversation(conversation):
+            return request if request is not None else instruction.strip()
+        if conversation is not None:
+            return None
+        if request is not None:
+            return request
+        # Seleção inserida no chat seguida do pedido falado: "Fynd, transforma isso em tarefa".
+        head, _separator, tail = instruction.strip().rpartition("\n")
+        tail_request = strip_fynd_trigger(tail) if head.strip() else None
+        if tail_request:
+            return attach_selection(tail_request, head)
+        return None
+
+    def _send_fynd_chat_turn(self, entry_id, conversation, text, profile_path):
+        def run():
+            try:
+                reply = self.fynd.turn(text)
+                updated = fynd_conversation(conversation, text, reply)
+                self.events.put(("agent_chat_reply", (entry_id, reply.reply, updated, profile_path)))
+            except Exception as error:
+                message = str(error) if isinstance(error, FyndError) else "O Fynd não respondeu. Tente de novo."
+                self.events.put(("fynd_chat_error", (entry_id, message)))
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _show_fynd_chat_error(self, payload):
+        entry_id, message = payload
+        self.status.set(message)
+        chat = self.agent_chat_window
+        if chat and self.agent_chat_entry_id == entry_id and chat.is_open():
+            chat.show_error(message)
 
     def _finish_result(self, payload):
         text, elapsed, mode, conversation = payload
@@ -4624,6 +4846,7 @@ class DitadoLocalApp:
             on_copy=self._copy_agent_chat_response,
             on_voice=lambda: self._toggle_chat_recording(chat),
             on_close=lambda: self._close_chat_recording(chat),
+            on_open_fynd=self._open_fynd_conversation,
         )
         self.agent_chat_window = chat
 
@@ -4701,6 +4924,7 @@ class DitadoLocalApp:
             on_copy=self._copy_agent_chat_response,
             on_voice=lambda: self._toggle_chat_recording(chat),
             on_close=lambda: self._close_chat_recording(chat),
+            on_open_fynd=self._open_fynd_conversation,
         )
         self.agent_chat_window = chat
         if initial_text:
@@ -4760,6 +4984,10 @@ class DitadoLocalApp:
 
     def _send_agent_chat_follow_up(self, entry_id, conversation, instruction, attachment_paths=None):
         profile_path = str(self.history.path)
+        fynd_text = self._fynd_text_for_chat(conversation, instruction)
+        if fynd_text is not None:
+            self._send_fynd_chat_turn(entry_id, conversation, fynd_text, profile_path)
+            return
         options = dict(skills=self.config.get_skills(enabled_only=True),
                        rules=self.config.get_rules(enabled_only=True),
                        user_identity=self.config.get("user_identity", {}))
@@ -4822,7 +5050,7 @@ class DitadoLocalApp:
         entry_id, result, conversation, *profile = payload
         if profile and profile[0] != str(self.history.path):
             return
-        if entry_id.startswith("draft:") and conversation.get("kind") == "free":
+        if entry_id.startswith("draft:") and conversation.get("kind") in ("free", "fynd"):
             saved_id = self.history.add(result, "agent", conversation=conversation)
             if self.agent_chat_entry_id == entry_id:
                 self.agent_chat_entry_id = saved_id
@@ -4843,6 +5071,7 @@ class DitadoLocalApp:
             return
         self.history_dirty = True
         self.status.set(
+            "O Fynd respondeu no mini chat." if is_fynd_conversation(conversation) else
             "O agente respondeu. Revise no mini chat e copie quando estiver satisfeito."
         )
         if (
@@ -5080,6 +5309,12 @@ class DitadoLocalApp:
                 self._finish_chat_voice(payload)
             elif event == "agent_chat_error":
                 self._show_agent_chat_error(payload)
+            elif event == "fynd_chat_error":
+                self._show_fynd_chat_error(payload)
+            elif event == "fynd_hotkey_reply":
+                self._finish_fynd_hotkey_reply(payload)
+            elif event == "fynd_status":
+                self._finish_fynd_status(payload)
             elif event == "cloud_result":
                 self._finish_cloud_result(payload)
             elif event == "cloud_recovery_required":

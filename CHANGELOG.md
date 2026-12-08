@@ -2,6 +2,21 @@
 
 Todas as alterações relevantes serão documentadas neste arquivo.
 
+## Não publicado
+
+- Tarefas no Fynd pelo modo agente: comece o pedido com "Fynd" ("Fynd, adiciona ligar
+  pro contador amanhã às 10", "Fynd, o que eu tenho pra hoje?", "Fynd, desfaz") e a
+  resposta aparece no mini chat, sem precisar de seleção. As próximas mensagens da
+  conversa vão para o Fynd até o mini chat fechar.
+- Bloco Fynd na aba Agente para conectar (OAuth com PKCE pelo navegador) e desconectar.
+  Os tokens ficam no Cofre de Credenciais do Windows.
+- Botão `Abrir no Fynd` no mini chat e no aviso flutuante abre a tarefa citada na
+  resposta no app do Fynd instalado pelo Chrome (ou no navegador, sem o app). O aviso
+  mostra a primeira frase da resposta, sem link, cortada em palavra inteira.
+- Privacidade: só pedidos com o gatilho do Fynd, ou a continuação de uma conversa com
+  ele, saem do computador, e só com a conta conectada, como texto. O áudio continua
+  local.
+
 ## 0.4.19 - 2026-11-24
 
 - O modelo do agente passa a ser liberado do Ollama após 5 minutos sem uso em
