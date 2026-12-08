@@ -2,7 +2,7 @@
 
 Todas as alterações relevantes serão documentadas neste arquivo.
 
-## Não publicado
+## 0.4.20 - 2026-12-08
 
 - Tarefas no Fynd pelo modo agente: comece o pedido com "Fynd" ("Fynd, adiciona ligar
   pro contador amanhã às 10", "Fynd, o que eu tenho pra hoje?", "Fynd, desfaz") e a
