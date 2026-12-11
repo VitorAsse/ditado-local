@@ -4401,6 +4401,10 @@ class DitadoLocalApp:
                 return
 
             if mode == "agent":
+                # A captura da seleção usa a área de transferência: copia o pedido
+                # só depois dela, para não perder o prompt se o agente falhar.
+                self.selection_ready.wait(timeout=2.0)
+                self.events.put(("agent_prompt", spoken_text))
                 fynd_request = self._fynd_request_for_agent(spoken_text)
                 if fynd_request is not None:
                     self._run_fynd_from_hotkey(fynd_request, started_at)
@@ -4671,6 +4675,16 @@ class DitadoLocalApp:
         )
         self.history_dirty = True
         return entry_id
+
+    def _preserve_agent_prompt(self, text):
+        """Copia o pedido falado ao agente; se o agente falhar, ele não se perde."""
+        text = (text or "").strip()
+        if not text:
+            return
+        try:
+            self._copy_to_clipboard(text)
+        except Exception:
+            pass
 
     def _copy_to_clipboard(self, text):
         pyperclip.copy(text)
@@ -4966,6 +4980,7 @@ class DitadoLocalApp:
 
     def _finish_chat_voice(self, payload):
         target, text = payload
+        self._preserve_agent_prompt(text)
         self.processing = False
         self.overlay.hide()
         chat = self.agent_chat_window
@@ -5305,6 +5320,8 @@ class DitadoLocalApp:
                 self._finish_result(payload)
             elif event == "agent_chat_reply":
                 self._finish_agent_chat_reply(payload)
+            elif event == "agent_prompt":
+                self._preserve_agent_prompt(payload)
             elif event == "agent_chat_voice":
                 self._finish_chat_voice(payload)
             elif event == "agent_chat_error":

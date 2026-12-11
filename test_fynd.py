@@ -462,6 +462,50 @@ class AppRoutingTests(unittest.TestCase):
         self.assertTrue(prefilled.startswith("Transforma isso em tarefa"))
         self.assertIn("Revisar contrato Acme", prefilled)
 
+    def transcribing_app(self, spoken):
+        from types import SimpleNamespace
+        app = self.app()
+        app._ensure_whisper_model = Mock()
+        app.config = Mock()
+        app.config.get.side_effect = lambda key, default=None: default
+        app._resample_to_16khz = Mock(return_value=self.ui.np.zeros(16000))
+        app.model = Mock()
+        app.model.transcribe.return_value = ([SimpleNamespace(text=spoken)], {})
+        return app
+
+    def test_agent_prompt_is_kept_before_fynd_fails(self):
+        app = self.transcribing_app("Fynd, cria três tarefas e conclui a do contador")
+        app.fynd.turn.side_effect = fynd.FyndError("O Fynd não respondeu. Tente de novo.")
+        app._transcribe_and_process(self.ui.np.zeros(16000), "agent")
+        events = []
+        while not app.events.empty():
+            events.append(app.events.get())
+        names = [name for name, _payload in events]
+        self.assertEqual(("agent_prompt", "Fynd, cria três tarefas e conclui a do contador"), events[0])
+        self.assertEqual("error", names[-1])
+
+    def test_agent_prompt_is_kept_before_local_agent_fails(self):
+        app = self.transcribing_app("Traduza para inglês")
+        app._transcribe_and_process(self.ui.np.zeros(16000), "agent")
+        first = app.events.get()
+        self.assertEqual(("agent_prompt", "Traduza para inglês"), first)
+
+    def test_preserve_agent_prompt_copies_text(self):
+        app = self.app()
+        app._copy_to_clipboard = Mock()
+        app._preserve_agent_prompt("  Fynd, adiciona pão  ")
+        app._copy_to_clipboard.assert_called_once_with("Fynd, adiciona pão")
+        app._copy_to_clipboard.reset_mock()
+        app._preserve_agent_prompt("   ")
+        app._copy_to_clipboard.assert_not_called()
+
+    def test_chat_voice_is_copied_even_when_chat_closed(self):
+        app = self.app()
+        app._copy_to_clipboard = Mock()
+        app.overlay = Mock()
+        app._finish_chat_voice((("entry-1", "profile-a"), "Fynd, remarca a reunião"))
+        app._copy_to_clipboard.assert_called_once_with("Fynd, remarca a reunião")
+
     def test_chat_turn_posts_reply_event(self):
         app = self.app()
         app.fynd.turn.return_value = fynd.FyndReply({"reply": "Anotei."})
