@@ -2,6 +2,13 @@
 
 Todas as alterações relevantes serão documentadas neste arquivo.
 
+## 0.4.21 - 2026-12-11
+
+- O pedido falado no modo agente vai para a área de transferência antes de seguir ao
+  agente local ou ao Fynd. Se o agente falhar, basta colar com Ctrl+V para não perder o
+  prompt. Vale também para a voz dentro do mini chat, mesmo que ele tenha sido fechado.
+  A cópia acontece depois da leitura da seleção, que também usa a área de transferência.
+
 ## 0.4.20 - 2026-12-08
 
 - Tarefas no Fynd pelo modo agente: comece o pedido com "Fynd" ("Fynd, adiciona ligar
