@@ -337,6 +337,41 @@ class TriggerTests(unittest.TestCase):
         self.assertLessEqual(len(long_text), fynd.FYND_MAX_TEXT)
 
 
+class LocalTaskGuardTests(unittest.TestCase):
+    def test_task_requests_without_trigger_are_detected(self):
+        for spoken in ("me lembra de ligar pro contador amanhã", "Me lembre de pagar o boleto",
+                       "Lembra de comprar ração", "O que eu tenho pra hoje?",
+                       "o que é que eu tenho amanhã", "Quais são minhas tarefas?",
+                       "Conclui a tarefa do contador", "Marca a tarefa do boleto como feita",
+                       "Adiciona na minha lista comprar pão", "Cria um lembrete pra sexta",
+                       "Adiciona tarefa revisar contrato"):
+            self.assertTrue(fynd.looks_like_task_request(spoken), spoken)
+
+    def test_writing_and_questions_are_not_task_requests(self):
+        for spoken in ("Escreva um e-mail dizendo que concluí o projeto", "Traduza para inglês",
+                       "Como organizo minhas tarefas?", "O que é um contador?",
+                       "Resuma esse texto", "Olá!"):
+            self.assertFalse(fynd.looks_like_task_request(spoken), spoken)
+
+    def test_task_claims_are_detected_only_for_tasks(self):
+        for reply in ("Pronto, anotei a tarefa.", "Lembrete criado para amanhã às 10.",
+                      "Vou te lembrar amanhã.", "Criei a tarefa no Fynd.",
+                      "A tarefa foi concluída."):
+            self.assertTrue(fynd.claims_task_action(reply), reply)
+        for reply in ("Concluí o projeto ontem e mando o relatório.", "Olá! Como posso ajudar?",
+                      "Mudei o tom do e-mail para ficar mais formal."):
+            self.assertFalse(fynd.claims_task_action(reply), reply)
+
+    def test_guard_replaces_with_fynd_hint(self):
+        self.assertEqual(fynd.LOCAL_TASK_NOTICE,
+                         fynd.guard_local_task_reply("me lembra de ligar pro contador", "Anotado!"))
+        self.assertEqual(fynd.LOCAL_TASK_NOTICE,
+                         fynd.guard_local_task_reply("Organize meu dia", "Pronto, criei a tarefa."))
+        self.assertEqual("Bom dia!", fynd.guard_local_task_reply("Olá", "Bom dia!"))
+        self.assertIn('"Fynd', fynd.LOCAL_TASK_NOTICE)
+        self.assertNotIn("Telegram", fynd.LOCAL_TASK_NOTICE)
+
+
 class ConversationTests(unittest.TestCase):
     def reply(self, text, confirm=False):
         return fynd.FyndReply({"reply": text, "awaiting_confirmation": confirm})
@@ -515,6 +550,90 @@ class AppRoutingTests(unittest.TestCase):
         event, payload = app.events.get_nowait()
         self.assertEqual("agent_chat_reply", event)
         self.assertEqual("fynd", payload[2]["kind"])
+
+    def test_chat_turn_reply_is_shown_exactly_as_received(self):
+        app = self.app()
+        app.ollama = Mock()
+        raw = "Hoje: 2 tarefas — revisar contrato Acme e ligar pro contador."
+        app.fynd.turn.return_value = fynd.FyndReply({"reply": raw})
+        with patch.object(self.ui.threading, "Thread") as worker:
+            app._send_fynd_chat_turn("draft:1", None, "O que eu tenho pra hoje?", "profile-a")
+            worker.call_args.kwargs["target"]()
+        _event, payload = app.events.get_nowait()
+        self.assertEqual(raw, payload[1])
+        self.assertEqual(raw, payload[2]["messages"][-1]["content"])
+        self.assertEqual([], app.ollama.mock_calls)
+
+    def test_hotkey_reply_is_shown_exactly_as_received(self):
+        app = self.transcribing_app("Fynd, o que eu tenho pra hoje?")
+        app.ollama = Mock()
+        raw = "Hoje: 2 tarefas — revisar contrato Acme e ligar pro contador."
+        app.fynd.turn.return_value = fynd.FyndReply({"reply": raw})
+        app._transcribe_and_process(self.ui.np.zeros(16000), "agent")
+        events = []
+        while not app.events.empty():
+            events.append(app.events.get())
+        name, payload = events[-1]
+        self.assertEqual("fynd_hotkey_reply", name)
+        self.assertEqual(raw, payload[2])
+        self.assertEqual(raw, payload[1]["messages"][-1]["content"])
+        app.fynd.turn.assert_called_once_with("O que eu tenho pra hoje?")
+        self.assertEqual([], app.ollama.mock_calls)
+
+    def test_confirmation_goes_to_fynd_even_with_selection(self):
+        app = self.app(selection="texto selecionado", chat_conversation=self.fynd_chat(confirm=True))
+        request = app._fynd_request_for_agent("Sim")
+        self.assertEqual("Sim", request["text"])
+        self.assertNotIn("texto selecionado", request["text"])
+        self.assertEqual("entry-1", request["entry_id"])
+        self.assertEqual("sim", app._fynd_text_for_chat(self.fynd_chat(confirm=True), "sim"))
+
+    def test_hotkey_task_request_without_trigger_never_reaches_ollama_or_fynd(self):
+        for spoken in ("me lembra de ligar pro contador amanhã", "O que eu tenho pra hoje?"):
+            app = self.transcribing_app(spoken)
+            app.ollama = Mock()
+            app.agent_selected_text = "texto selecionado"
+            app._transcribe_and_process(self.ui.np.zeros(16000), "agent")
+            events = []
+            while not app.events.empty():
+                events.append(app.events.get())
+            self.assertEqual(("error", fynd.LOCAL_TASK_NOTICE), events[-1], spoken)
+            app.fynd.turn.assert_not_called()
+            self.assertEqual([], app.ollama.mock_calls)
+
+    def chat_app(self):
+        app = self.app()
+        app.ollama = Mock()
+        app.config = Mock()
+        app.config.get.side_effect = lambda key, default=None: default
+        return app
+
+    def test_chat_task_request_without_trigger_gets_hint_without_ollama(self):
+        app = self.chat_app()
+        app._send_agent_chat_follow_up("draft:1", None, "me lembra de ligar pro contador amanhã")
+        event, payload = app.events.get_nowait()
+        self.assertEqual("agent_chat_reply", event)
+        self.assertEqual(fynd.LOCAL_TASK_NOTICE, payload[1])
+        self.assertEqual("free", payload[2]["kind"])
+        self.assertIsNotNone(normalize_agent_conversation(payload[2]))
+        app.fynd.turn.assert_not_called()
+        self.assertEqual([], app.ollama.mock_calls)
+
+    def test_local_reply_claiming_a_task_is_replaced(self):
+        app = self.chat_app()
+        conversation = normalize_agent_conversation({
+            "kind": "free", "version": fynd.AGENT_CONVERSATION_VERSION, "original_text": "",
+            "system_prompt": "Agente local", "rules_context": "",
+            "messages": [{"role": "user", "content": "Organize meu dia"},
+                         {"role": "assistant", "content": "Pronto, criei a tarefa."}]})
+        app.ollama.start_free_conversation.return_value = ("Pronto, criei a tarefa.", conversation)
+        with patch.object(self.ui.threading, "Thread") as worker:
+            app._send_agent_chat_follow_up("draft:1", None, "Organize meu dia")
+            worker.call_args.kwargs["target"]()
+        event, payload = app.events.get_nowait()
+        self.assertEqual("agent_chat_reply", event)
+        self.assertEqual(fynd.LOCAL_TASK_NOTICE, payload[1])
+        self.assertEqual(fynd.LOCAL_TASK_NOTICE, payload[2]["messages"][-1]["content"])
 
     def test_chat_turn_error_is_shown_verbatim(self):
         app = self.app()

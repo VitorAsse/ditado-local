@@ -80,11 +80,15 @@ from ditado_fynd import (
     FyndError,
     MemoryTokenStore,
     WindowsCredentialStore,
+    LOCAL_TASK_NOTICE,
     attach_selection,
     awaiting_confirmation,
     fynd_conversation,
+    guard_local_task_reply,
     is_fynd_conversation,
     latest_fynd_url,
+    local_task_notice_conversation,
+    looks_like_task_request,
     open_in_fynd,
     short_summary,
     strip_fynd_trigger,
@@ -4409,6 +4413,9 @@ class DitadoLocalApp:
                 if fynd_request is not None:
                     self._run_fynd_from_hotkey(fynd_request, started_at)
                     return
+                if looks_like_task_request(spoken_text):
+                    # O Ollama não grava no Fynd: nada é colado nem enviado.
+                    raise RuntimeError(LOCAL_TASK_NOTICE)
                 if not self.selection_ready.wait(timeout=2.0):
                     self.agent_selection_cancelled.set()
                     raise RuntimeError("Solte as teclas do atalho e tente novamente.")
@@ -5003,6 +5010,15 @@ class DitadoLocalApp:
         if fynd_text is not None:
             self._send_fynd_chat_turn(entry_id, conversation, fynd_text, profile_path)
             return
+        if looks_like_task_request(instruction):
+            # Pedido de tarefa sem "Fynd": fica no computador e não passa pelo Ollama,
+            # que poderia responder "anotado" sem gravar nada.
+            updated = normalize_agent_conversation(
+                local_task_notice_conversation(conversation, instruction.strip()))
+            if updated is not None:
+                self.events.put(("agent_chat_reply",
+                                 (entry_id, LOCAL_TASK_NOTICE, updated, profile_path)))
+                return
         options = dict(skills=self.config.get_skills(enabled_only=True),
                        rules=self.config.get_rules(enabled_only=True),
                        user_identity=self.config.get("user_identity", {}))
@@ -5022,6 +5038,7 @@ class DitadoLocalApp:
                 )
                 result = normalize_prose_punctuation(
                     result, updated.get("harness", {}).get("context", {}))
+                result = guard_local_task_reply(instruction, result)
                 updated = dict(updated)
                 updated["messages"] = [
                     dict(message) for message in updated["messages"]

@@ -115,6 +115,59 @@ def strip_fynd_trigger(text):
     return None
 
 
+# --------------------------------------------------------------------------
+# Agente local (Ollama) e tarefas
+# --------------------------------------------------------------------------
+# O Ollama não grava nada no Fynd. Um pedido de tarefa sem o gatilho fica no
+# computador (privacidade), mas o agente local nunca pode dizer que criou,
+# concluiu ou mudou uma tarefa: ele orienta a repetir começando com "Fynd".
+
+LOCAL_TASK_NOTICE = (
+    "Por aqui não crio, concluo nem mudo tarefas, e nada foi salvo no Fynd. "
+    "Repita o pedido começando com \"Fynd\", por exemplo: "
+    "\"Fynd, me lembra de ligar pro contador amanhã\"."
+)
+_TASK_REQUEST = re.compile(
+    r"^\s*(?:(?:por favor|pf|ei|oi)[\s,]+)?(?:"
+    r"(?:me\s+)?lembr(?:a|e|ar)(?:-me)?\s+(?:de|da|do|que|disso|dessa|desse|amanha|hoje)\b"
+    r"|me\s+lembr(?:a|e)\b"
+    r"|(?:adiciona|adicione|anota|anote|cria|crie|registra|registre|agenda|agende|coloca|coloque|bota|bote)"
+    r"\s+(?:\w+\s+){0,4}?(?:tarefa|lembrete|to-?do|na\s+(?:minha\s+)?(?:lista|agenda))\b"
+    r"|(?:conclui|conclua|finaliza|finalize|marca|marque|arquiva|arquive|apaga|apague|adia|adie|remarca|remarque|move|mova)"
+    r"\s+(?:\w+\s+){0,4}?(?:tarefa|tarefas|lembrete|como\s+(?:feit|conclu))"
+    r"|o\s+que\s+(?:e\s+que\s+)?(?:eu\s+)?tenho\s+(?:pra|para|de|hoje|amanha|esta|essa|nesta|nessa)\b"
+    r"|(?:quais|qual)\s+(?:sao\s+)?(?:as\s+|a\s+)?(?:minhas?\s+)?tarefas?\b"
+    r"|(?:mostra|mostre|lista|liste)\s+(?:as\s+)?minhas\s+tarefas\b"
+    r")"
+)
+# Só afirmações ligadas a tarefa ou lembrete: um rascunho de e-mail pode dizer
+# "concluí o projeto" sem fingir mexer no Fynd.
+_TASK_CLAIM = re.compile(
+    r"\b(?:(?:anotei|criei|adicionei|registrei|agendei|salvei|marquei|conclui|finalizei|arquivei|apaguei"
+    r"|adiei|remarquei|movi|atualizei|mudei|coloquei)\s+(?:\w+\s+){0,3}?(?:tarefas?|lembretes?|no\s+fynd|na\s+(?:sua\s+)?lista)"
+    r"|(?:tarefas?|lembretes?)\s+(?:\w+\s+){0,3}?(?:foi|foram|esta|estao|ja\s+esta)?\s*"
+    r"(?:criad|adicionad|salv|registrad|agendad|anotad|conclui|concluid|finalizad|marcad|atualizad|arquivad|apagad|movid|adiad)"
+    r"|vou\s+te\s+lembrar|te\s+lembro|vou\s+lembrar\s+voce)"
+)
+
+
+def looks_like_task_request(text):
+    """Pedido de tarefa (criar, consultar ou mudar) feito sem o gatilho do Fynd."""
+    return bool(isinstance(text, str) and _TASK_REQUEST.match(_fold(text)))
+
+
+def claims_task_action(reply):
+    """Resposta que afirma ter criado, concluído ou mudado uma tarefa."""
+    return bool(isinstance(reply, str) and _TASK_CLAIM.search(_fold(reply)))
+
+
+def guard_local_task_reply(request, reply):
+    """Troca a resposta do agente local quando ela fingiria mexer em tarefa."""
+    if looks_like_task_request(request) or claims_task_action(reply):
+        return LOCAL_TASK_NOTICE
+    return reply
+
+
 def attach_selection(request, selected_text):
     """Inclui a seleção só em pedidos do tipo "transforma isso em tarefa"."""
     selected_text = (selected_text or "").strip()
@@ -153,6 +206,22 @@ def fynd_conversation(previous, user_text, reply):
         "fynd": {"awaiting_confirmation": bool(reply.awaiting_confirmation)},
         "messages": messages,
     }
+
+
+def local_task_notice_conversation(previous, user_text):
+    """Conversa local com o aviso de tarefa, sem chamar o Ollama."""
+    if isinstance(previous, dict) and not is_fynd_conversation(previous) and previous.get("messages"):
+        base = dict(previous)
+        messages = [dict(m) for m in previous["messages"]]
+    else:
+        base = {"kind": "free", "version": AGENT_CONVERSATION_VERSION, "original_text": "",
+                "system_prompt": "Agente local", "rules_context": ""}
+        messages = []
+    messages += [{"role": "user", "content": user_text},
+                 {"role": "assistant", "content": LOCAL_TASK_NOTICE}]
+    while len(messages) > MAX_CONVERSATION_MESSAGES:
+        messages = messages[2:]
+    return dict(base, messages=messages)
 
 
 def awaiting_confirmation(conversation):

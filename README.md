@@ -237,6 +237,8 @@ agente cria e consulta tarefas no Fynd. Segure o atalho do agente e comece o ped
 do pedido. "Adiciona tarefa", "nova tarefa", "anota tarefa" e "minhas tarefas" no começo
 também valem. Não é preciso selecionar texto; com seleção, ela só vai junto em pedidos
 como "Fynd, transforma isso em tarefa" (até 2000 caracteres no total).
+Sem o gatilho, um pedido de tarefa fica no computador e o agente local não finge
+criar, concluir ou mudar tarefa: ele avisa que nada foi salvo e sugere repetir com "Fynd".
 
 A resposta aparece no mini chat. Enquanto ele estiver aberto, as próximas mensagens
 daquela conversa, digitadas, faladas ou pelo atalho sem seleção, vão para o Fynd, o que
