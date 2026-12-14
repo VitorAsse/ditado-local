@@ -2,6 +2,13 @@
 
 Todas as alterações relevantes serão documentadas neste arquivo.
 
+## 0.4.23 - 2026-12-13
+
+- O atalho do agente funciona sem texto selecionado: o pedido falado vai direto ao agente
+  local e a resposta abre no mini chat, em vez do erro "Não consegui ler uma seleção".
+  Com seleção, nada muda. Pedido de tarefa sem "Fynd" continua recebendo o aviso para
+  repetir começando com "Fynd", e o agente local não finge criar tarefa.
+
 ## 0.4.22 - 2026-12-13
 
 - Pedido de tarefa sem "Fynd" ("me lembra de ligar pro contador amanhã", "o que eu tenho
