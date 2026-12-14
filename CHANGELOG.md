@@ -2,6 +2,18 @@
 
 Todas as alterações relevantes serão documentadas neste arquivo.
 
+## 0.4.24 - 2026-12-14
+
+- Pedido para guardar algo vai ao Fynd sem dizer "Fynd": "anota pra eu comer salada hoje
+  de noite", "anota aí que...", "não deixa eu esquecer de...", "coloca pra eu...",
+  "registra que preciso...", "..., anota". Frases de obrigação com data sem pedido
+  explícito ("preciso pagar o boleto amanhã") passam por um classificador local de saída
+  fechada; se ele falhar ou demorar, o pedido fica no agente local.
+- O agente local nunca mostra que anotou, salvou, criou, agendou ou que vai lembrar. Essa
+  resposta é descartada e o pedido original vai ao Fynd; sem Fynd conectado, ou se ele
+  falhar, aparece que nada foi salvo. Rascunhos de texto podem dizer "anotei seu pedido".
+- Perguntas, ideias e reescrita de texto continuam no agente local.
+
 ## 0.4.23 - 2026-12-14
 
 - Pedidos de tarefa, reunião, lembrete ou agenda vão ao assistente do Fynd sem precisar
