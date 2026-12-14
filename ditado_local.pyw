@@ -94,6 +94,8 @@ from ditado_fynd import (
     strip_fynd_trigger,
 )
 from ditado_desktop import DesktopTextAccess
+
+NO_SELECTION_MESSAGE = "Não consegui ler uma seleção nesse aplicativo. Selecione o texto e tente novamente."
 from ditado_notification import ResultNotification
 from ditado_quick_correction import (
     CorrectionGesture, QuickCorrectionDialog, CORRECTION_GESTURES, DEFAULT_CORRECTION_GESTURE,
@@ -4111,7 +4113,7 @@ class DitadoLocalApp:
                 self.history_dirty = True
                 self.events.put(("selection_captured", cancellation))
             else:
-                self.capture_error = "Não consegui ler uma seleção nesse aplicativo. Selecione o texto e tente novamente."
+                self.capture_error = NO_SELECTION_MESSAGE
         except Exception as error:
             if not cancellation.is_set():
                 self.agent_selected_text = ""
@@ -4420,9 +4422,11 @@ class DitadoLocalApp:
                     self.agent_selection_cancelled.set()
                     raise RuntimeError("Solte as teclas do atalho e tente novamente.")
                 if not self.agent_selected_text:
-                    raise RuntimeError(
-                        self.capture_error or "Selecione um texto para iniciar uma conversa com o agente."
-                    )
+                    if self.capture_error and self.capture_error != NO_SELECTION_MESSAGE:
+                        raise RuntimeError(self.capture_error)
+                    # Sem seleção: conversa direta com o agente local, no mini chat.
+                    self._run_free_agent_from_hotkey(spoken_text, corrections, started_at)
+                    return
                 rules = self.config.get_rules(enabled_only=True)
                 skills = self.config.get_skills(enabled_only=True)
                 selected_skills = select_voice_skills(spoken_text, skills)
@@ -4513,6 +4517,43 @@ class DitadoLocalApp:
             )
         except Exception as error:
             self.events.put(("error", str(error)))
+
+    def _run_free_agent_from_hotkey(self, spoken_text, corrections, started_at):
+        self.events.put(("pipeline_status", (
+            "Pensando...", "Sem seleção: conversa direta com o agente local", "#E879F9")))
+        result, conversation = self.ollama.start_free_conversation(
+            spoken_text,
+            skills=self.config.get_skills(enabled_only=True),
+            rules=self.config.get_rules(enabled_only=True),
+            user_identity=self.config.get("user_identity", {}),
+        )
+        result = apply_custom_corrections(result, corrections)
+        result = normalize_prose_punctuation(
+            result, (conversation or {}).get("harness", {}).get("context", {}))
+        result = guard_local_task_reply(spoken_text, result)
+        conversation = dict(conversation)
+        conversation["messages"] = [dict(message) for message in conversation["messages"]]
+        conversation["messages"][-1]["content"] = result
+        conversation = normalize_agent_conversation(conversation)
+        if conversation is None:
+            raise RuntimeError("A resposta não pôde ser preservada nesta conversa.")
+        self.events.put(("free_hotkey_reply", (
+            conversation, result, time.perf_counter() - started_at, str(self.history.path))))
+
+    def _finish_free_hotkey_reply(self, payload):
+        conversation, reply, elapsed, profile = payload
+        self.processing = False
+        self.status.set(f"O agente respondeu em {elapsed:.1f} s. A conversa está no mini chat.")
+        self.backend_text.set(self.model_backend)
+        self.status_dot.configure(text_color="#4ADE80")
+        self.ready_badge.configure(text="PRONTO", fg_color="#173727")
+        self.overlay.show("success", "Agente respondeu", short_summary(reply, 80), "#4ADE80")
+        self.root.after(5000, self.overlay.hide)
+        if profile != str(self.history.path):
+            return
+        saved_id = self.history.add(reply, "agent", conversation=conversation)
+        self._open_agent_chat({"id": saved_id, "conversation": conversation})
+        self.history_dirty = True
 
     def _fynd_request_for_agent(self, spoken_text):
         """Pedido do atalho do agente que vai ao Fynd, ou None (segue para o Ollama)."""
@@ -5347,6 +5388,8 @@ class DitadoLocalApp:
                 self._show_fynd_chat_error(payload)
             elif event == "fynd_hotkey_reply":
                 self._finish_fynd_hotkey_reply(payload)
+            elif event == "free_hotkey_reply":
+                self._finish_free_hotkey_reply(payload)
             elif event == "fynd_status":
                 self._finish_fynd_status(payload)
             elif event == "cloud_result":

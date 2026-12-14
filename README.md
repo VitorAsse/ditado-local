@@ -200,8 +200,9 @@ a cópia nativa. Se o aplicativo de origem não disponibilizar a seleção, ele 
 sem usar um texto antigo da área de transferência. A colagem não reabre nem
 traz a janela anterior para frente.
 
-O atalho `Ctrl + Alt` começa a partir de um texto selecionado; o atalho do chat
-abre o chat para editar a seleção ou começar sem texto. Se o overlay já tiver desaparecido, use
+O atalho `Ctrl + Alt` age sobre o texto selecionado. Sem seleção, o pedido falado vai
+direto ao agente local e a resposta abre no mini chat, pronta para continuar a conversa.
+O atalho do chat abre o chat para editar a seleção ou começar sem texto. Se o overlay já tiver desaparecido, use
 `Histórico` > `Continuar` ou a opção `Conversar com o agente` na bandeja. O mini chat
 não cola automaticamente uma nova versão em outro aplicativo.
 

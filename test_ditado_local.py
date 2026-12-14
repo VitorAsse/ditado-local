@@ -1262,7 +1262,7 @@ class AgentConversationTests(unittest.TestCase):
         self.assertEqual("Resumo", latest["text"])
         self.assertEqual(conversation, latest["conversation"])
 
-    def test_agent_hotkey_without_selection_requires_a_new_text_selection(self):
+    def hotkey_app(self, spoken, selection="", capture_error=""):
         config = Mock()
         config.get.side_effect = lambda key, default=None: {
             "corrections": [],
@@ -1271,42 +1271,68 @@ class AgentConversationTests(unittest.TestCase):
         }.get(key, default)
         config.get_rules.return_value = []
         config.get_skills.return_value = []
-
         app = object.__new__(DITADO_LOCAL.DitadoLocalApp)
         app.config = config
         app.model = Mock()
         app.model.transcribe.return_value = (
-            [type("Segment", (), {"text": "Deixe mais direto."})()],
+            [type("Segment", (), {"text": spoken})()],
             None,
         )
         app._ensure_whisper_model = Mock()
-        app._resample_to_16khz = Mock(
-            side_effect=lambda audio: audio
-        )
-        app.agent_selected_text = ""
-        app.capture_error = ""
+        app._resample_to_16khz = Mock(side_effect=lambda audio: audio)
+        app.agent_selected_text = selection
+        app.capture_error = capture_error
         app.selection_ready = DITADO_LOCAL.threading.Event()
         app.selection_ready.set()
         app.ollama = Mock()
+        app.fynd = None
+        app.history = Mock(path="profile-a")
         app.events = DITADO_LOCAL.queue.SimpleQueue()
+        return app
 
+    def run_hotkey(self, app):
         app._transcribe_and_process(
-            DITADO_LOCAL.np.ones(8, dtype=DITADO_LOCAL.np.float32),
-            "agent",
-        )
-
+            DITADO_LOCAL.np.ones(8, dtype=DITADO_LOCAL.np.float32), "agent")
         events = []
         while not app.events.empty():
             events.append(app.events.get())
-        error_message = next(
-            payload for event, payload in events if event == "error"
-        )
+        return events
 
-        app.ollama.continue_selected_text_conversation.assert_not_called()
-        self.assertEqual(
-            "Selecione um texto para iniciar uma conversa com o agente.",
-            error_message,
-        )
+    def test_agent_hotkey_without_selection_answers_in_free_chat(self):
+        app = self.hotkey_app("Me dá três ideias de título para um post.",
+                              capture_error=DITADO_LOCAL.NO_SELECTION_MESSAGE)
+        client = OllamaClient()
+        client.chat = Mock(return_value="1. Título A\n2. Título B\n3. Título C")
+        app.ollama.start_free_conversation.side_effect = client.start_free_conversation
+        events = self.run_hotkey(app)
+        names = [event for event, _payload in events]
+        self.assertNotIn("error", names)
+        conversation, reply, _elapsed, profile = next(
+            payload for event, payload in events if event == "free_hotkey_reply")
+        self.assertEqual("free", conversation["kind"])
+        self.assertEqual(reply, conversation["messages"][-1]["content"])
+        self.assertEqual("profile-a", profile)
+        app.ollama.start_selected_text_conversation.assert_not_called()
+
+    def test_agent_hotkey_without_selection_never_fakes_a_task(self):
+        app = self.hotkey_app("Organiza meu dia.")
+        app.ollama.start_free_conversation.return_value = ("Pronto, criei a tarefa.", {
+            "kind": "free", "version": __import__("ditado_ai").AGENT_CONVERSATION_VERSION,
+            "original_text": "", "system_prompt": "Agente local", "rules_context": "",
+            "messages": [{"role": "user", "content": "Organiza meu dia."},
+                         {"role": "assistant", "content": "Pronto, criei a tarefa."}]})
+        events = self.run_hotkey(app)
+        _conversation, reply, _elapsed, _profile = next(
+            payload for event, payload in events if event == "free_hotkey_reply")
+        from ditado_fynd import LOCAL_TASK_NOTICE
+        self.assertEqual(LOCAL_TASK_NOTICE, reply)
+
+    def test_agent_hotkey_capture_failure_is_still_reported(self):
+        app = self.hotkey_app("Deixe mais direto.",
+                              capture_error="Não foi possível capturar a seleção nesse aplicativo.")
+        events = self.run_hotkey(app)
+        self.assertIn(("error", "Não foi possível capturar a seleção nesse aplicativo."), events)
+        app.ollama.start_free_conversation.assert_not_called()
 
     def test_follow_up_keeps_the_original_text_and_ordered_turns(self):
         client = OllamaClient()
