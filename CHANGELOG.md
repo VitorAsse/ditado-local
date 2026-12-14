@@ -2,12 +2,23 @@
 
 Todas as alterações relevantes serão documentadas neste arquivo.
 
-## 0.4.23 - 2026-12-13
+## 0.4.23 - 2026-12-14
 
-- O atalho do agente funciona sem texto selecionado: o pedido falado vai direto ao agente
-  local e a resposta abre no mini chat, em vez do erro "Não consegui ler uma seleção".
-  Com seleção, nada muda. Pedido de tarefa sem "Fynd" continua recebendo o aviso para
-  repetir começando com "Fynd", e o agente local não finge criar tarefa.
+- Pedidos de tarefa, reunião, lembrete ou agenda vão ao assistente do Fynd sem precisar
+  dizer "Fynd" ("anota duas reuniões hoje, uma às duas e outra às três"). O modo agente
+  continua sendo o agente geral: melhorar texto, perguntar e escrever ficam no agente
+  local. "Fynd" em qualquer posição do pedido manda ao Fynd.
+- No mini chat do Fynd aberto, o atalho só continua com ele a confirmação ("sim") e
+  respostas curtas ("desfaz", "muda pra 15h"); outros pedidos voltam ao agente local.
+- Privacidade: com o Fynd conectado, o texto transcrito desses pedidos vai ao Fynd. O áudio
+  nunca sai do computador e o ditado comum continua local. O interruptor "Mandar pedidos do
+  agente ao Fynd sem dizer Fynd" (ligado por padrão) volta à regra antiga do gatilho.
+- Sem conta conectada, nada é enviado: pedido de tarefa mostra "Conecte o Fynd nas
+  configurações para eu criar tarefas." e o resto continua no agente local.
+- Se o agente local pedir detalhes de uma tarefa ou disser que gravou, o pedido é reenviado
+  ao Fynd. Uma resposta que só repete o pedido nunca aparece como resposta.
+- O atalho do agente funciona sem texto selecionado, em vez do erro "Não consegui ler uma
+  seleção"; sem Fynd, a resposta do agente local abre no mini chat.
 
 ## 0.4.22 - 2026-12-13
 
