@@ -2,6 +2,16 @@
 
 Todas as alterações relevantes serão documentadas neste arquivo.
 
+## 0.4.22 - 2026-12-13
+
+- Pedido de tarefa sem "Fynd" ("me lembra de ligar pro contador amanhã", "o que eu tenho
+  pra hoje?") não passa mais pelo agente local, que não grava nada no Fynd e podia responder
+  "anotado" sem criar tarefa. O Ditado avisa que nada foi salvo e sugere repetir começando
+  com "Fynd". O pedido continua no computador. Uma resposta do agente local que afirme ter
+  criado, concluído ou mudado tarefa também é trocada por esse aviso.
+- Testes garantem que a resposta do Fynd aparece no mini chat exatamente como veio e que o
+  "sim" de uma confirmação vai ao Fynd mesmo com texto selecionado.
+
 ## 0.4.21 - 2026-12-11
 
 - O pedido falado no modo agente vai para a área de transferência antes de seguir ao
