@@ -200,8 +200,9 @@ a cópia nativa. Se o aplicativo de origem não disponibilizar a seleção, ele 
 sem usar um texto antigo da área de transferência. A colagem não reabre nem
 traz a janela anterior para frente.
 
-O atalho `Ctrl + Alt` age sobre o texto selecionado. Sem seleção, o pedido falado vai
-direto ao agente local e a resposta abre no mini chat, pronta para continuar a conversa.
+O atalho `Ctrl + Alt` fala com o agente local: com seleção, ele age sobre o texto; sem
+seleção, responde no mini chat. Pedidos de tarefa, reunião, lembrete ou agenda vão ao Fynd
+quando ele está conectado (veja "Tarefas no Fynd").
 O atalho do chat abre o chat para editar a seleção ou começar sem texto. Se o overlay já tiver desaparecido, use
 `Histórico` > `Continuar` ou a opção `Conversar com o agente` na bandeja. O mini chat
 não cola automaticamente uma nova versão em outro aplicativo.
@@ -231,19 +232,30 @@ compostas, intervalos numéricos, links, código e JSON preservam sua pontuaçã
 
 ### Tarefas no Fynd
 
-Com a conta do Fynd conectada (aba `Agente`, bloco `Fynd`, botão `Conectar`), o modo
-agente cria e consulta tarefas no Fynd. Segure o atalho do agente e comece o pedido com
-`Fynd`: "Fynd, adiciona ligar pro contador amanhã às 10", "Fynd, o que eu tenho pra hoje?",
-"Fynd, desfaz". O Whisper costuma escrever `Find`, `Fin` ou `Faind`, aceitos só no começo
-do pedido. "Adiciona tarefa", "nova tarefa", "anota tarefa" e "minhas tarefas" no começo
-também valem. Não é preciso selecionar texto; com seleção, ela só vai junto em pedidos
-como "Fynd, transforma isso em tarefa" (até 2000 caracteres no total).
-Sem o gatilho, um pedido de tarefa fica no computador e o agente local não finge
-criar, concluir ou mudar tarefa: ele avisa que nada foi salvo e sugere repetir com "Fynd".
+O modo agente continua sendo o agente geral: melhorar texto, perguntar, escrever. Com a
+conta do Fynd conectada (aba `Agente`, bloco `Fynd`, botão `Conectar`), o pedido que é
+claramente de tarefa, reunião, lembrete ou agenda vai ao mesmo assistente do app do Fynd,
+sem precisar dizer "Fynd": "anota duas reuniões hoje, uma às duas e outra às três", "me
+lembra de ligar pro contador amanhã às 10", "o que eu tenho pra hoje?", "conclui a tarefa
+do contador", "marca uma call com o João quinta às 3".
 
-A resposta aparece no mini chat. Enquanto ele estiver aberto, as próximas mensagens
-daquela conversa, digitadas, faladas ou pelo atalho sem seleção, vão para o Fynd, o que
-permite responder "sim" quando ele pedir confirmação. Fechar o mini chat encerra a
+O resto fica no agente local (Ollama), inclusive pedidos de escrita que citam reunião ou
+tarefa ("escreve um e-mail chamando o time pra reunião de sexta"). Com seleção,
+"transforma isso em tarefa" vai ao Fynd com a seleção junto (até 2000 caracteres).
+"Fynd" em qualquer posição ("anota ... no Fynd") manda ao Fynd, mesmo com seleção; no
+começo do pedido a palavra é retirada. O Whisper costuma escrever `Find`, `Fin` ou `Faind`.
+
+O interruptor "Mandar pedidos do agente ao Fynd sem dizer Fynd" (ligado por padrão)
+controla isso. Desligado, só vai ao Fynd o pedido que começa com "Fynd". Sem conta
+conectada, nada é enviado: um pedido de tarefa mostra "Conecte o Fynd nas configurações
+para eu criar tarefas.", e o resto continua no agente local. O agente local nunca diz que
+criou, concluiu ou mudou tarefa; se ele pedir detalhes de uma tarefa, o pedido é reenviado
+ao Fynd.
+
+A resposta aparece no mini chat. Enquanto ele estiver aberto, as mensagens digitadas ou
+faladas nele vão para o Fynd. Pelo atalho, continuam com o Fynd a resposta a uma
+confirmação ("sim") e respostas curtas como "desfaz" ou "muda pra 15h"; outros pedidos
+voltam ao agente local. Fechar o mini chat encerra a
 conversa. O Fynd escolhe o workspace (Agencify por padrão; "no pessoal" muda), a data e
 o título.
 `Abrir no Fynd`, no mini chat e no aviso flutuante, abre a tarefa citada na resposta
@@ -365,10 +377,13 @@ idioma por configuração manual.
 - A ativação por voz começa desligada; ligada, analisa o microfone localmente sem
   gravar nem enviar áudio. Seus modelos vêm do GitHub do openWakeWord.
 - O Supabase é acessado somente depois que uma conexão é configurada na aba `Nuvem`.
-- O Fynd só recebe pedidos que começam com o gatilho do Fynd, ou que continuam uma
-  conversa com ele no mini chat, e só com a conta conectada. Vai apenas o texto já
-  transcrito localmente (mais a seleção, quando o pedido se refere a ela); o áudio
-  nunca sai do computador. Sem gatilho ou sem conta conectada, nada é enviado.
+- Com o Fynd conectado, vai ao Fynd o texto transcrito dos pedidos do modo agente que são
+  de tarefa, reunião, lembrete ou agenda, ou que citam o Fynd (mais a seleção, quando o
+  pedido se refere a ela). O resto fica no Ollama. O áudio nunca sai do computador, e o
+  ditado comum continua 100% local. Com o
+  interruptor "Mandar pedidos do agente ao Fynd sem dizer Fynd" desligado, só vão os
+  pedidos que começam com "Fynd" e a continuação de uma conversa com ele. Sem conta
+  conectada, nada é enviado.
 
 Se `DITADO_OLLAMA_URL` apontar para outra máquina ou serviço, o texto será enviado para
 esse destino. O usuário é responsável pela privacidade desse endpoint.

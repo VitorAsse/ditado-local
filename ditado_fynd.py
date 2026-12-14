@@ -127,6 +127,15 @@ LOCAL_TASK_NOTICE = (
     "Repita o pedido começando com \"Fynd\", por exemplo: "
     "\"Fynd, me lembra de ligar pro contador amanhã\"."
 )
+_TASK_EDIT_VERBS = (
+    r"(?:adiciona|adicione|coloca|coloque|inclui|inclua|muda|mude|altera|altere|renomeia|renomeie"
+    r"|conclui|conclua|apaga|apague|marca|marque|atualiza|atualize|edita|edite|remove|remova)"
+)
+LOCAL_ECHO_NOTICE = (
+    "Não consegui fazer isso por aqui: o agente local não tem acesso a aplicativos nem "
+    "tarefas. Para editar um texto, selecione-o antes de falar. Para tarefas, comece com \"Fynd\"."
+)
+_TASK_WORD = re.compile(r"\b(?:tarefas?|lembretes?)\b")
 _TASK_REQUEST = re.compile(
     r"^\s*(?:(?:por favor|pf|ei|oi)[\s,]+)?(?:"
     r"(?:me\s+)?lembr(?:a|e|ar)(?:-me)?\s+(?:de|da|do|que|disso|dessa|desse|amanha|hoje)\b"
@@ -138,6 +147,8 @@ _TASK_REQUEST = re.compile(
     r"|o\s+que\s+(?:e\s+que\s+)?(?:eu\s+)?tenho\s+(?:pra|para|de|hoje|amanha|esta|essa|nesta|nessa)\b"
     r"|(?:quais|qual)\s+(?:sao\s+)?(?:as\s+|a\s+)?(?:minhas?\s+)?tarefas?\b"
     r"|(?:mostra|mostre|lista|liste)\s+(?:as\s+)?minhas\s+tarefas\b"
+    r"|(?:na|da|pra|para\s+a|nessa|naquela|dessa)\s+tarefa\b"
+    r"|.*\b" + _TASK_EDIT_VERBS + r"\b.*\b(?:na|da|a|nessa|naquela)\s+tarefa\b"
     r")"
 )
 # Só afirmações ligadas a tarefa ou lembrete: um rascunho de e-mail pode dizer
@@ -161,10 +172,28 @@ def claims_task_action(reply):
     return bool(isinstance(reply, str) and _TASK_CLAIM.search(_fold(reply)))
 
 
+def _comparable(text):
+    return re.sub(r"[\W_]+", " ", _fold(text or "")).strip()
+
+
+_TASK_DETAIL_QUESTION = re.compile(
+    r"\b(?:nome\s+do\s+(?:evento|compromisso|lembrete)|participantes|pauta|qual\s+(?:o|e\s+o)?\s*(?:titulo|horario|local)"
+    r"|que\s+horas|para\s+quando|qual\s+(?:a\s+)?data)\b"
+)
+
+
+def asks_task_details(reply):
+    """Ollama pedindo detalhe de tarefa (nome, pauta, participantes)."""
+    return bool(isinstance(reply, str) and "?" in reply and _TASK_DETAIL_QUESTION.search(_fold(reply)))
+
+
 def guard_local_task_reply(request, reply):
-    """Troca a resposta do agente local quando ela fingiria mexer em tarefa."""
+    """Troca a resposta do agente local quando ela fingiria mexer em tarefa
+    ou quando só repetiria o pedido, sem fazer nada."""
     if looks_like_task_request(request) or claims_task_action(reply):
         return LOCAL_TASK_NOTICE
+    if _comparable(reply) and _comparable(reply) == _comparable(request):
+        return LOCAL_TASK_NOTICE if _TASK_WORD.search(_fold(request)) else LOCAL_ECHO_NOTICE
     return reply
 
 
@@ -180,6 +209,101 @@ def attach_selection(request, selected_text):
     if len(selected_text) > room:
         selected_text = selected_text[: room - 1].rstrip() + "…"
     return request + header + selected_text
+
+
+# --------------------------------------------------------------------------
+# Roteamento do modo agente: agente local por padrão, Fynd quando é com ele
+# --------------------------------------------------------------------------
+# Decisão de 14/12/2026 (revista): o modo agente continua sendo o agente geral
+# (melhorar texto, perguntar, escrever). Vai ao Fynd, sem precisar dizer
+# "Fynd", só o pedido que é claramente de tarefa, reunião, lembrete ou agenda,
+# ou que cita o Fynd. O ditado comum não passa por aqui e continua local.
+
+FYND_CONNECT_NOTICE = "Conecte o Fynd nas configurações para eu criar tarefas."
+
+_FYND_ANYWHERE = re.compile(
+    r"\b(?:fynd|fynde|faind|fainde)\b"
+    r"|\b(?:no|do|pro|para\s+o|pelo|ao|com\s+o|o)\s+(?:find|fin)\b(?!\s+(?:the|a|an|my|out|it|this|that|all)\b)"
+)
+_TEXT_VERBS = re.compile(
+    r"\b(?:reescrev\w*|reescrita|corrij\w*|corrig\w*|traduz\w*|traduc\w*|resum\w*|format\w*|melhor[ae]\w*"
+    r"|deix[ae]\w*|encurt\w*|revis[ae]\w*|respond\w*|escrev\w*|redij\w*|redig\w*|parafras\w*|simplific\w*"
+    r"|expand\w*|explic\w*|ajust\w*|reformul\w*|reduz\w*|aument\w*"
+    r"|converte\w*|transcrev\w*|tom\b|topicos|bullet\w*"
+    r"|rewrite|translate|summari[sz]e|fix|shorten|proofread|reply|improve|explain|debug|bug|codigo|code|refator\w*)\b"
+)
+# Sem seleção, só pedidos de escrita ficam no agente local mesmo citando reunião
+# ou tarefa ("escreve um e-mail sobre a reunião de sexta").
+_WRITING_VERBS = re.compile(
+    r"\b(?:reescrev\w*|corrij\w*|corrig\w*|traduz\w*|resum\w*|format\w*|melhor[ae]\w*|revis[ae]\w*"
+    r"|respond\w*|escrev\w*|redij\w*|redig\w*|parafras\w*|explic\w*|rewrite|translate|summari[sz]e|explain)\b"
+)
+# Sinais fortes de tarefa: palavras que quase só aparecem em pedido para o Fynd.
+_TASK_SIGNAL = re.compile(
+    r"\b(?:tarefas?|lembretes?|reunio(?:es)?|reuniao|compromissos?|to-?dos?|minhas\s+pendencias"
+    r"|minha\s+agenda|na\s+agenda|da\s+agenda|agend(?:a|e|ar|ei)\s+(?:uma|um|pra|para|o|a)\b"
+    r"|me\s+lembr\w*|lembr(?:a|e)-me|(?:marca|marque|bota|bote|coloca|coloque)\s+(?:uma|um)\s+(?:call|reuniao|evento|compromisso)"
+    r"|o\s+que\s+(?:e\s+que\s+)?(?:eu\s+)?tenho\s+(?:pra|para|de|hoje|amanha|esta|essa|nesta|nessa)"
+    r"|(?:tarefas?|coisas)\s+atrasad\w*|o\s+que\s+(?:esta|ta)\s+atrasad\w*)\b"
+)
+_SELECTION_TO_FYND = re.compile(
+    r"\b(?:transforma\w*|vira|virar|anota\w*|anote|cria\w*|crie|adiciona\w*|adicione|salva\w*|salve|coloca\w*|coloque)\b"
+    r".*\b(?:tarefas?|lembretes?|reuni\w*|compromissos?|agenda)\b"
+)
+# Resposta curta numa conversa aberta com o Fynd ("sim", "desfaz", "muda pra 15h").
+_FYND_FOLLOW_UP = re.compile(
+    r"^\s*(?:sim|nao|ok|pode|confirma\w*|cancela\w*|desfaz\w*|desfaca|isso|essa|esse|muda\w*|mude|troca\w*|troque"
+    r"|passa\w*|adia\w*|adie|remarca\w*|apaga\w*|apague|conclui\w*|conclua|tambem|e\s+a|e\s+o|so\s+a|so\s+o)\b"
+)
+
+
+def mentions_fynd(text):
+    """"Fynd" em qualquer posição ("anota ... no Fynd")."""
+    return bool(isinstance(text, str) and _FYND_ANYWHERE.search(_fold(text)))
+
+
+def is_task_request(text):
+    """Pedido claramente de tarefa, reunião, lembrete ou agenda."""
+    return bool(isinstance(text, str) and (looks_like_task_request(text) or _TASK_SIGNAL.search(_fold(text))))
+
+
+def is_fynd_follow_up(text):
+    """Resposta curta que continua a conversa aberta com o Fynd."""
+    return bool(isinstance(text, str) and len(text.split()) <= 8 and _FYND_FOLLOW_UP.match(_fold(text)))
+
+
+def route_agent_request(text, selection="", fynd_without_trigger=True):
+    """Decide o destino de um pedido do modo agente.
+
+    Devolve None quando o pedido fica no agente local (o padrão), ou um dict
+    com o texto que vai ao Fynd, se o Fynd foi chamado pelo nome ("explicit")
+    e se é pedido de tarefa ("task_like").
+    """
+    if not isinstance(text, str) or not text.strip():
+        return None
+    selection = (selection or "").strip()
+    task_like = is_task_request(text)
+
+    def to_fynd(request, explicit):
+        return {"text": attach_selection(request, selection), "explicit": explicit, "task_like": task_like}
+
+    called = strip_fynd_trigger(text)
+    if called is not None:
+        return to_fynd(called, True)
+    if not fynd_without_trigger:
+        return None
+    if mentions_fynd(text):
+        # No meio da frase, o texto vai como veio: o Fynd entende.
+        return to_fynd(text.strip(), True)
+    folded = _fold(text)
+    if selection and _SELECTION_TO_FYND.search(folded):
+        return to_fynd(text.strip(), False)
+    writing = _TEXT_VERBS if selection else _WRITING_VERBS
+    if writing.search(folded) and not looks_like_task_request(text):
+        return None
+    if task_like:
+        return to_fynd(text.strip(), False)
+    return None
 
 
 # --------------------------------------------------------------------------

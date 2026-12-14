@@ -365,7 +365,7 @@ class WakeConfigTests(unittest.TestCase):
                     "output_device_name", "windows_microphone_name"):
             self.assertIn(key, AppConfig.SYNCED_PREFERENCE_KEYS)
         self.assertEqual(set(), AppConfig.DEVICE_LOCAL_PREFERENCE_KEYS)
-        self.assertEqual(24, len(AppConfig.SYNCED_PREFERENCE_KEYS))
+        self.assertEqual(25, len(AppConfig.SYNCED_PREFERENCE_KEYS))
 
     def test_single_word_setting_from_0_4_13_becomes_two_words(self):
         for action, expected in (("agent", ("alexa", "hey_jarvis")),

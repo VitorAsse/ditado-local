@@ -80,8 +80,15 @@ from ditado_fynd import (
     FyndError,
     MemoryTokenStore,
     WindowsCredentialStore,
+    FYND_CONNECT_NOTICE,
     LOCAL_TASK_NOTICE,
+    asks_task_details,
     attach_selection,
+    claims_task_action,
+    is_fynd_follow_up,
+    is_task_request,
+    mentions_fynd,
+    route_agent_request,
     awaiting_confirmation,
     fynd_conversation,
     guard_local_task_reply,
@@ -1623,12 +1630,27 @@ class DitadoLocalApp:
         ctk.CTkLabel(
             card,
             text=(
-                "No modo agente, comece o pedido com \"Fynd\" para criar, consultar, concluir ou "
-                "remarcar tarefas. Ex.: \"Fynd, adiciona ligar pro contador amanhã às 10\". "
-                "Só esses pedidos, e a continuação de uma conversa com o Fynd no mini chat, saem "
-                "do computador, como texto, e só com a conta conectada."
+                "O modo agente continua sendo o agente geral (melhorar texto, perguntar, escrever). "
+                "Com a conta conectada, pedidos de tarefa, reunião, lembrete ou agenda vão ao Fynd, "
+                "sem precisar dizer \"Fynd\". Ex.: \"anota duas reuniões hoje, uma às duas e outra "
+                "às três\". Citar o Fynd em qualquer parte do pedido também manda a ele. Só o texto "
+                "transcrito desses pedidos vai ao Fynd; o áudio nunca sai do computador."
             ),
             wraplength=600, justify="left", font=app_font(size=10),
+        ).pack(anchor="w", padx=16)
+        if not hasattr(self, "fynd_default_agent"):
+            self.fynd_default_agent = tk.BooleanVar(
+                master=self.root, value=bool(self.config.get("fynd_default_agent", True)))
+        self._build_switch_row(
+            card,
+            "Mandar pedidos do agente ao Fynd sem dizer Fynd",
+            self.fynd_default_agent,
+            self._fynd_default_changed,
+        ).pack(fill="x", padx=16, pady=(10, 0))
+        ctk.CTkLabel(
+            card,
+            text="Desligado, só vai ao Fynd o pedido que começa com \"Fynd\".",
+            text_color=APP_COLORS["text_muted"], font=app_font(size=10),
         ).pack(anchor="w", padx=16)
         row = ctk.CTkFrame(card, fg_color="transparent")
         row.pack(fill="x", padx=16, pady=(10, 12))
@@ -1639,6 +1661,9 @@ class DitadoLocalApp:
         self.fynd_connect_button = ctk.CTkButton(row, text="Conectar", width=120, height=34,
                                                  command=self._fynd_connect)
         self._refresh_fynd_view()
+
+    def _fynd_default_changed(self):
+        self.config.set("fynd_default_agent", bool(self.fynd_default_agent.get()))
 
     def _refresh_fynd_view(self, message=None):
         connecting = getattr(self, "fynd_connect_cancel", None) is not None
@@ -3699,6 +3724,8 @@ class DitadoLocalApp:
         self._refresh_agent_shortcut()
         self.auto_paste.set(bool(self.config.get("auto_paste", True)))
         self.grammar_correction.set(bool(self.config.get("grammar_correction", True)))
+        if hasattr(self, "fynd_default_agent"):
+            self.fynd_default_agent.set(bool(self.config.get("fynd_default_agent", True)))
         self.capture_clipboard_history.set(
             bool(self.config.get("capture_clipboard_history", False))
         )
@@ -4460,6 +4487,10 @@ class DitadoLocalApp:
                         user_identity=self.config.get("user_identity", {}),
                     )
                 )
+                fynd_reply = self._reroute_local_reply_to_fynd(spoken_text, final_text)
+                if fynd_reply is not None:
+                    self._post_fynd_hotkey_reply(spoken_text.strip(), fynd_reply, started_at)
+                    return
                 final_text = apply_custom_corrections(final_text, corrections)
                 final_text = normalize_prose_punctuation(
                     final_text, (conversation or {}).get("harness", {}).get("context", {}))
@@ -4518,6 +4549,22 @@ class DitadoLocalApp:
         except Exception as error:
             self.events.put(("error", str(error)))
 
+    def _reroute_local_reply_to_fynd(self, request, reply):
+        """O Ollama pediu detalhe de tarefa ou disse que gravou: o pedido vai ao Fynd.
+
+        Devolve a resposta do Fynd, ou None quando o pedido fica com o Ollama."""
+        if not (claims_task_action(reply) or (asks_task_details(reply) and is_task_request(request))):
+            return None
+        fynd = getattr(self, "fynd", None)
+        if fynd is None or not self._fynd_by_default() or not fynd.is_connected():
+            return None
+        return fynd.turn(request.strip())
+
+    def _post_fynd_hotkey_reply(self, request, reply, started_at):
+        conversation = fynd_conversation(None, request, reply)
+        self.events.put(("fynd_hotkey_reply", (
+            None, conversation, reply.reply, time.perf_counter() - started_at, str(self.history.path))))
+
     def _run_free_agent_from_hotkey(self, spoken_text, corrections, started_at):
         self.events.put(("pipeline_status", (
             "Pensando...", "Sem seleção: conversa direta com o agente local", "#E879F9")))
@@ -4527,6 +4574,10 @@ class DitadoLocalApp:
             rules=self.config.get_rules(enabled_only=True),
             user_identity=self.config.get("user_identity", {}),
         )
+        fynd_reply = self._reroute_local_reply_to_fynd(spoken_text, result)
+        if fynd_reply is not None:
+            self._post_fynd_hotkey_reply(spoken_text.strip(), fynd_reply, started_at)
+            return
         result = apply_custom_corrections(result, corrections)
         result = normalize_prose_punctuation(
             result, (conversation or {}).get("harness", {}).get("context", {}))
@@ -4555,30 +4606,50 @@ class DitadoLocalApp:
         self._open_agent_chat({"id": saved_id, "conversation": conversation})
         self.history_dirty = True
 
+    def _fynd_by_default(self):
+        config = getattr(self, "config", None)
+        return bool(config.get("fynd_default_agent", True)) if config is not None else True
+
     def _fynd_request_for_agent(self, spoken_text):
-        """Pedido do atalho do agente que vai ao Fynd, ou None (segue para o Ollama)."""
+        """Pedido do atalho do agente que vai ao Fynd, ou None (fica no agente local).
+
+        O agente local é o padrão. Com o interruptor ligado, vai ao Fynd sem dizer
+        "Fynd" só o pedido claramente de tarefa, reunião, lembrete ou agenda.
+        Sem conta conectada, um pedido do Fynd não sai do computador.
+        """
         fynd = getattr(self, "fynd", None)
         if fynd is None:
             return None
-        request = strip_fynd_trigger(spoken_text)
+        by_default = self._fynd_by_default()
         chat = getattr(self, "agent_chat_window", None)
         chat_conversation = None
         if chat is not None and not chat.closed and is_fynd_conversation(chat.conversation):
             chat_conversation = chat.conversation
-        if request is None and chat_conversation is None:
+        called = strip_fynd_trigger(spoken_text)
+        if called is None and chat_conversation is None and not by_default:
             return None
         selection_ready = self.selection_ready.wait(timeout=2.0)
         if not selection_ready:
             self.agent_selection_cancelled.set()
         selection = (self.agent_selected_text or "") if selection_ready else ""
-        if request is None:
-            # Continuação da conversa aberta com o Fynd: sem seleção, ou respondendo
-            # a uma confirmação pedida pelo Fynd.
-            if selection and not awaiting_confirmation(chat_conversation):
-                return None
-            request = spoken_text.strip()
+        route = route_agent_request(spoken_text, selection, by_default)
+        if route is None and chat_conversation is not None:
+            # Conversa aberta com o Fynd: continua com a confirmação pedida por ele
+            # e com respostas curtas ("sim", "desfaz", "muda pra 15h"). Sem o
+            # interruptor, vale a regra antiga: tudo sem seleção continua no Fynd.
+            follow_up = (awaiting_confirmation(chat_conversation)
+                         or (is_fynd_follow_up(spoken_text) and not selection)
+                         or (not by_default and not selection))
+            if follow_up:
+                route = {"text": spoken_text.strip(), "explicit": True}
+        if route is None:
+            return None
+        if not fynd.is_connected():
+            if route["explicit"] or route.get("task_like"):
+                raise RuntimeError(FYND_CONNECT_NOTICE)
+            return None
         return {
-            "text": attach_selection(request, selection),
+            "text": route["text"],
             "conversation": chat_conversation,
             "entry_id": self.agent_chat_entry_id if chat_conversation else None,
         }
@@ -4632,22 +4703,37 @@ class DitadoLocalApp:
         self._open_fynd_url(latest_fynd_url(conversation))
 
     def _fynd_text_for_chat(self, conversation, instruction):
-        """Texto do mini chat que vai ao Fynd, ou None (segue para o Ollama)."""
-        if getattr(self, "fynd", None) is None:
+        """Texto do mini chat que vai ao Fynd, None (segue para o Ollama) ou
+        FYND_CONNECT_NOTICE quando o pedido é do Fynd e a conta não está conectada."""
+        fynd = getattr(self, "fynd", None)
+        if fynd is None:
             return None
+        by_default = self._fynd_by_default()
         request = strip_fynd_trigger(instruction)
         if is_fynd_conversation(conversation):
             return request if request is not None else instruction.strip()
         if conversation is not None:
+            # Conversa local: tarefa ou "Fynd" em qualquer posição passam ao Fynd.
+            if request is not None:
+                route = {"text": request, "explicit": True}
+            elif by_default and route_agent_request(instruction, "", True) is not None:
+                route = {"text": instruction.strip(), "explicit": True}
+            else:
+                return None
+        else:
+            # Seleção inserida no chat seguida do pedido falado: "Fynd, transforma isso em tarefa".
+            head, _separator, tail = instruction.strip().rpartition("\n")
+            if head.strip():
+                route = route_agent_request(tail, head, by_default)
+            else:
+                route = route_agent_request(instruction, "", by_default)
+            if route is None:
+                return None
+        if not fynd.is_connected():
+            if route["explicit"] or route.get("task_like"):
+                return FYND_CONNECT_NOTICE
             return None
-        if request is not None:
-            return request
-        # Seleção inserida no chat seguida do pedido falado: "Fynd, transforma isso em tarefa".
-        head, _separator, tail = instruction.strip().rpartition("\n")
-        tail_request = strip_fynd_trigger(tail) if head.strip() else None
-        if tail_request:
-            return attach_selection(tail_request, head)
-        return None
+        return route["text"]
 
     def _send_fynd_chat_turn(self, entry_id, conversation, text, profile_path):
         def run():
@@ -5048,6 +5134,9 @@ class DitadoLocalApp:
     def _send_agent_chat_follow_up(self, entry_id, conversation, instruction, attachment_paths=None):
         profile_path = str(self.history.path)
         fynd_text = self._fynd_text_for_chat(conversation, instruction)
+        if fynd_text == FYND_CONNECT_NOTICE:
+            self.events.put(("agent_chat_error", (entry_id, FYND_CONNECT_NOTICE)))
+            return
         if fynd_text is not None:
             self._send_fynd_chat_turn(entry_id, conversation, fynd_text, profile_path)
             return
@@ -5073,6 +5162,11 @@ class DitadoLocalApp:
                     result, updated = self.ollama.start_free_conversation(instruction, **options)
                 else:
                     result, updated = self.ollama.continue_selected_text_conversation(conversation, instruction, **options)
+                fynd_reply = self._reroute_local_reply_to_fynd(instruction, result)
+                if fynd_reply is not None:
+                    rerouted = fynd_conversation(None, instruction.strip(), fynd_reply)
+                    self.events.put(("agent_chat_reply", (entry_id, fynd_reply.reply, rerouted, profile_path)))
+                    return
                 result = apply_custom_corrections(
                     result,
                     corrections,

@@ -134,6 +134,8 @@ class AppConfig:
         "wake_phrase_dictation": "",
         "wake_phrase_agent": "",
         "wake_word_sensitivity": "medium",
+        # Modo agente: pedidos vão ao Fynd sem dizer "Fynd" (texto local fica no Ollama).
+        "fynd_default_agent": True,
     }
 
     SYNCED_PREFERENCE_KEYS = {
@@ -158,6 +160,7 @@ class AppConfig:
         "output_device_name", "windows_microphone_name",
         "wake_word_enabled", "wake_word_dictation", "wake_word_agent",
         "wake_phrase_dictation", "wake_phrase_agent", "wake_word_sensitivity",
+        "fynd_default_agent",
     }
     DEVICE_LOCAL_PREFERENCE_KEYS = set()
     # A preference never chosen on this PC loses to a choice made on any other.

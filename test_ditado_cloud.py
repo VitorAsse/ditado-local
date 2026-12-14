@@ -384,7 +384,8 @@ class CloudSyncTests(unittest.TestCase):
                   "windows_microphone_name": "Viva voz (Webcam)",
                   "wake_word_enabled": True, "wake_word_dictation": "custom",
                   "wake_word_agent": "hey_jarvis", "wake_phrase_dictation": "Ok computador",
-                  "wake_phrase_agent": "", "wake_word_sensitivity": "high"}
+                  "wake_phrase_agent": "", "wake_word_sensitivity": "high",
+                  "fynd_default_agent": False}
         for key, value in values.items():
             config.set(key, value)
         config.set("microphone_name", "Microfone do primeiro PC")
