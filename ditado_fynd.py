@@ -167,9 +167,34 @@ def looks_like_task_request(text):
     return bool(isinstance(text, str) and _TASK_REQUEST.match(_fold(text)))
 
 
-def claims_task_action(reply):
-    """Resposta que afirma ter criado, concluído ou mudado uma tarefa."""
-    return bool(isinstance(reply, str) and _TASK_CLAIM.search(_fold(reply)))
+# Qualquer afirmação de que algo foi guardado. Vale para respostas que não são
+# rascunho de texto: um e-mail redigido pode dizer "anotei seu pedido".
+_SAVE_CLAIM = re.compile(
+    r"\b(?:anotad[oa]s?|anotei|anotando|registrad[oa]s?|registrei|salv[oa]s?\b|salvei|agendad[oa]s?|agendei"
+    r"|adicionad[oa]s?|adicionei|criad[oa]s?|criei|marcad[oa]s?\s+(?:para|pra|como)|marquei|guardad[oa]s?|guardei"
+    r"|coloquei\s+na|lembrete\s+(?:criado|definido|configurado)|vou\s+(?:te\s+)?lembrar|te\s+lembr(?:o|arei)"
+    r"|lembrarei|vou\s+te\s+avisar|te\s+aviso|pode\s+deixar|deixa\s+comigo|esta\s+(?:anotado|registrado|salvo|agendado)"
+    r"|noted|saved|scheduled|i'?ll\s+remind)"
+)
+
+
+_NEGATION_BEFORE = re.compile(r"\b(?:nada|nao|nunca|nenhuma?|sem)\b(?:\W+\w+){0,1}\W*$")
+
+
+def claims_task_action(reply, writing=False):
+    """Resposta que afirma ter anotado, criado, salvo, agendado ou que vai lembrar."""
+    if not isinstance(reply, str):
+        return False
+    folded = _fold(reply)
+    if _TASK_CLAIM.search(folded):
+        return True
+    if writing:
+        return False
+    for match in _SAVE_CLAIM.finditer(folded):
+        # "Nada foi salvo", "não anotei": negação logo antes não é afirmação.
+        if not _NEGATION_BEFORE.search(folded[max(0, match.start() - 25):match.start()]):
+            return True
+    return False
 
 
 def _comparable(text):
@@ -187,10 +212,11 @@ def asks_task_details(reply):
     return bool(isinstance(reply, str) and "?" in reply and _TASK_DETAIL_QUESTION.search(_fold(reply)))
 
 
-def guard_local_task_reply(request, reply):
+def guard_local_task_reply(request, reply, selection=""):
     """Troca a resposta do agente local quando ela fingiria mexer em tarefa
     ou quando só repetiria o pedido, sem fazer nada."""
-    if looks_like_task_request(request) or claims_task_action(reply):
+    writing = is_writing_request(request, selection)
+    if looks_like_task_request(request) or claims_task_action(reply, writing):
         return LOCAL_TASK_NOTICE
     if _comparable(reply) and _comparable(reply) == _comparable(request):
         return LOCAL_TASK_NOTICE if _TASK_WORD.search(_fold(request)) else LOCAL_ECHO_NOTICE
@@ -235,8 +261,9 @@ _TEXT_VERBS = re.compile(
 # Sem seleção, só pedidos de escrita ficam no agente local mesmo citando reunião
 # ou tarefa ("escreve um e-mail sobre a reunião de sexta").
 _WRITING_VERBS = re.compile(
-    r"\b(?:reescrev\w*|corrij\w*|corrig\w*|traduz\w*|resum\w*|format\w*|melhor[ae]\w*|revis[ae]\w*"
-    r"|respond\w*|escrev\w*|redij\w*|redig\w*|parafras\w*|explic\w*|rewrite|translate|summari[sz]e|explain)\b"
+    r"\b(?:reescrev\w*|corrij\w*|corrig(?:e|ir|ue)\w*|traduz\w*|resum(?:e|a|ir|o)\b|format(?:a|e|ar|em)\b"
+    r"|melhor(?:a|e|ar|em)\b|revis(?:a|e|ar|em)\b|respond\w*|escrev\w*|redij\w*|redig\w*|parafras\w*"
+    r"|explic(?:a|ar|am)\b|explique\b|rewrite|translate|summari[sz]e|explain)\b"
 )
 # Sinais fortes de tarefa: palavras que quase só aparecem em pedido para o Fynd.
 _TASK_SIGNAL = re.compile(
@@ -257,6 +284,67 @@ _FYND_FOLLOW_UP = re.compile(
 )
 
 
+# Intenção de guardar algo que a pessoa vai fazer ou não quer esquecer.
+_SAVE_INTENT = re.compile(
+    r"^\s*(?:(?:ei|oi|por\s+favor|pf)[\s,]+)?(?:"
+    r"(?:anota|anote|anotar|registra|registre|guarda|guarde)(?:\s+(?:ai|la|aqui|pra\s+mim|para\s+mim))?\b"
+    r"|(?:coloca|coloque|bota|bote|poe|ponha)\s+(?:ai\s+)?(?:pra|para)\s+(?:eu|mim)\b"
+    r"|(?:me\s+)?lembr(?:a|e|ar)\b"
+    r"|nao\s+(?:me\s+)?(?:deixa|deixe)\s+(?:eu\s+)?esquecer\b|nao\s+(?:posso|quero)\s+esquecer\b"
+    r")"
+    r"|[,.;:!]\s*(?:anota|anote|registra|registre|guarda|guarde)(?:\s+(?:ai|la|isso|pra\s+mim))?\s*[.!]*\s*$"
+)
+# Obrigação com data, sem pedido explícito de anotar: o classificador decide.
+_OBLIGATION = re.compile(
+    r"^\s*(?:eu\s+)?(?:preciso|tenho\s+(?:que|de)|devo|vou\s+ter\s+que|nao\s+posso\s+esquecer)\b.*"
+    r"\b(?:hoje|amanha|depois\s+de\s+amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo|semana|mes"
+    r"|noite|manha|tarde|as\s+\d|\d+\s*h\b|dia\s+\d)"
+)
+CLASSIFIER_TIMEOUT = 1.5
+CLASSIFIER_SYSTEM = (
+    "Classifique a frase falada. Responda só uma palavra. fynd: a pessoa quer guardar algo que ela "
+    "vai fazer ou não quer esquecer (tarefa, compromisso, lembrete). local: qualquer outra coisa "
+    "(pergunta, ideia, conversa, pedido de texto)."
+)
+
+
+def has_save_intent(text):
+    """Pedido para guardar algo que a pessoa vai fazer ("anota pra eu...")."""
+    return bool(isinstance(text, str) and _SAVE_INTENT.search(_fold(text)))
+
+
+def needs_intent_check(text, selection=""):
+    """Frase de obrigação com data que as regras não resolvem."""
+    return bool(isinstance(text, str) and not (selection or "").strip() and "?" not in text
+                and _OBLIGATION.search(_fold(text)))
+
+
+def classify_intent(classify, text, timeout=CLASSIFIER_TIMEOUT):
+    """Saída fechada: "fynd" só quando o classificador responde fynd a tempo;
+    falha ou demora fica no agente local (a trava da resposta continua valendo)."""
+    if classify is None:
+        return "local"
+    result = []
+
+    def run():
+        try:
+            result.append(classify(text))
+        except Exception:
+            pass
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(timeout)
+    answer = result[0].strip().lower() if result and isinstance(result[0], str) else ""
+    return "fynd" if answer.startswith("fynd") or answer == "fynd." else "local"
+
+
+def is_writing_request(text, selection=""):
+    """Pedido de texto: o resultado é um rascunho, não uma ação do agente."""
+    folded = _fold(text or "")
+    return bool((_TEXT_VERBS if (selection or "").strip() else _WRITING_VERBS).search(folded))
+
+
 def mentions_fynd(text):
     """"Fynd" em qualquer posição ("anota ... no Fynd")."""
     return bool(isinstance(text, str) and _FYND_ANYWHERE.search(_fold(text)))
@@ -264,7 +352,8 @@ def mentions_fynd(text):
 
 def is_task_request(text):
     """Pedido claramente de tarefa, reunião, lembrete ou agenda."""
-    return bool(isinstance(text, str) and (looks_like_task_request(text) or _TASK_SIGNAL.search(_fold(text))))
+    return bool(isinstance(text, str) and (looks_like_task_request(text) or has_save_intent(text)
+                                          or _TASK_SIGNAL.search(_fold(text))))
 
 
 def is_fynd_follow_up(text):
@@ -272,7 +361,7 @@ def is_fynd_follow_up(text):
     return bool(isinstance(text, str) and len(text.split()) <= 8 and _FYND_FOLLOW_UP.match(_fold(text)))
 
 
-def route_agent_request(text, selection="", fynd_without_trigger=True):
+def route_agent_request(text, selection="", fynd_without_trigger=True, classify=None):
     """Decide o destino de um pedido do modo agente.
 
     Devolve None quando o pedido fica no agente local (o padrão), ou um dict
@@ -298,11 +387,15 @@ def route_agent_request(text, selection="", fynd_without_trigger=True):
     folded = _fold(text)
     if selection and _SELECTION_TO_FYND.search(folded):
         return to_fynd(text.strip(), False)
+    if has_save_intent(text):
+        return to_fynd(text.strip(), False)
     writing = _TEXT_VERBS if selection else _WRITING_VERBS
     if writing.search(folded) and not looks_like_task_request(text):
         return None
     if task_like:
         return to_fynd(text.strip(), False)
+    if needs_intent_check(text, selection) and classify_intent(classify, text) == "fynd":
+        return {"text": text.strip(), "explicit": False, "task_like": True}
     return None
 
 

@@ -237,7 +237,10 @@ conta do Fynd conectada (aba `Agente`, bloco `Fynd`, botão `Conectar`), o pedid
 claramente de tarefa, reunião, lembrete ou agenda vai ao mesmo assistente do app do Fynd,
 sem precisar dizer "Fynd": "anota duas reuniões hoje, uma às duas e outra às três", "me
 lembra de ligar pro contador amanhã às 10", "o que eu tenho pra hoje?", "conclui a tarefa
-do contador", "marca uma call com o João quinta às 3".
+do contador", "marca uma call com o João quinta às 3". Pedidos para guardar algo também vão:
+"anota pra eu comer salada hoje de noite", "anota aí que preciso comprar ração", "não deixa
+eu esquecer de pagar o contador sexta", "coloca pra eu ligar pro João amanhã". Frases de
+obrigação com data ("preciso pagar o boleto amanhã") passam por um classificador local.
 
 O resto fica no agente local (Ollama), inclusive pedidos de escrita que citam reunião ou
 tarefa ("escreve um e-mail chamando o time pra reunião de sexta"). Com seleção,
@@ -248,9 +251,9 @@ começo do pedido a palavra é retirada. O Whisper costuma escrever `Find`, `Fin
 O interruptor "Mandar pedidos do agente ao Fynd sem dizer Fynd" (ligado por padrão)
 controla isso. Desligado, só vai ao Fynd o pedido que começa com "Fynd". Sem conta
 conectada, nada é enviado: um pedido de tarefa mostra "Conecte o Fynd nas configurações
-para eu criar tarefas.", e o resto continua no agente local. O agente local nunca diz que
-criou, concluiu ou mudou tarefa; se ele pedir detalhes de uma tarefa, o pedido é reenviado
-ao Fynd.
+para eu criar tarefas.", e o resto continua no agente local. O agente local nunca mostra
+que anotou, salvou, criou, agendou ou que vai lembrar: essa resposta é descartada e o pedido
+original vai ao Fynd; sem Fynd, ou se ele falhar, aparece que nada foi salvo.
 
 A resposta aparece no mini chat. Enquanto ele estiver aberto, as mensagens digitadas ou
 faladas nele vão para o Fynd. Pelo atalho, continuam com o Fynd a resposta a uma

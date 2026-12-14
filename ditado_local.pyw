@@ -81,11 +81,14 @@ from ditado_fynd import (
     MemoryTokenStore,
     WindowsCredentialStore,
     FYND_CONNECT_NOTICE,
+    CLASSIFIER_SYSTEM,
     LOCAL_TASK_NOTICE,
     asks_task_details,
     attach_selection,
     claims_task_action,
     is_fynd_follow_up,
+    is_writing_request,
+    needs_intent_check,
     is_task_request,
     mentions_fynd,
     route_agent_request,
@@ -4487,10 +4490,12 @@ class DitadoLocalApp:
                         user_identity=self.config.get("user_identity", {}),
                     )
                 )
-                fynd_reply = self._reroute_local_reply_to_fynd(spoken_text, final_text)
-                if fynd_reply is not None:
-                    self._post_fynd_hotkey_reply(spoken_text.strip(), fynd_reply, started_at)
+                claim = self._resolve_local_claim(spoken_text, final_text, self.agent_selected_text)
+                if claim and claim[0] == "fynd":
+                    self._post_fynd_hotkey_reply(spoken_text.strip(), claim[1], started_at)
                     return
+                if claim:
+                    raise RuntimeError(claim[1])  # nada é colado
                 final_text = apply_custom_corrections(final_text, corrections)
                 final_text = normalize_prose_punctuation(
                     final_text, (conversation or {}).get("harness", {}).get("context", {}))
@@ -4549,16 +4554,31 @@ class DitadoLocalApp:
         except Exception as error:
             self.events.put(("error", str(error)))
 
-    def _reroute_local_reply_to_fynd(self, request, reply):
-        """O Ollama pediu detalhe de tarefa ou disse que gravou: o pedido vai ao Fynd.
+    def _classify_intent(self, text):
+        """Classificador local de saída fechada: "fynd" ou "local"."""
+        # A chamada pode terminar depois (aquece o modelo); a decisão espera só 1,5 s.
+        return self.ollama.chat(CLASSIFIER_SYSTEM, "FRASE: " + text, timeout=30)
 
-        Devolve a resposta do Fynd, ou None quando o pedido fica com o Ollama."""
-        if not (claims_task_action(reply) or (asks_task_details(reply) and is_task_request(request))):
+    def _resolve_local_claim(self, request, reply, selection=""):
+        """O agente local disse que anotou, salvou ou vai lembrar: essa resposta
+        nunca aparece. O pedido original vai ao Fynd; sem Fynd, avisa que nada foi salvo.
+
+        Devolve None (resposta normal), ("fynd", FyndReply) ou ("notice", texto)."""
+        writing = is_writing_request(request, selection)
+        if not (claims_task_action(reply, writing)
+                or (asks_task_details(reply) and is_task_request(request))):
             return None
         fynd = getattr(self, "fynd", None)
-        if fynd is None or not self._fynd_by_default() or not fynd.is_connected():
-            return None
-        return fynd.turn(request.strip())
+        if fynd is None or not fynd.is_connected():
+            return ("notice", "Nada foi salvo. " + FYND_CONNECT_NOTICE)
+        if not self._fynd_by_default():
+            return ("notice", "Nada foi salvo. Para guardar no Fynd, comece o pedido com \"Fynd\".")
+        try:
+            return ("fynd", fynd.turn(request.strip()))
+        except FyndError as error:
+            return ("notice", "Nada foi salvo: " + str(error))
+        except Exception:
+            return ("notice", "Nada foi salvo: o Fynd não respondeu. Tente de novo.")
 
     def _post_fynd_hotkey_reply(self, request, reply, started_at):
         conversation = fynd_conversation(None, request, reply)
@@ -4574,10 +4594,12 @@ class DitadoLocalApp:
             rules=self.config.get_rules(enabled_only=True),
             user_identity=self.config.get("user_identity", {}),
         )
-        fynd_reply = self._reroute_local_reply_to_fynd(spoken_text, result)
-        if fynd_reply is not None:
-            self._post_fynd_hotkey_reply(spoken_text.strip(), fynd_reply, started_at)
+        claim = self._resolve_local_claim(spoken_text, result)
+        if claim and claim[0] == "fynd":
+            self._post_fynd_hotkey_reply(spoken_text.strip(), claim[1], started_at)
             return
+        if claim:
+            result = claim[1]
         result = apply_custom_corrections(result, corrections)
         result = normalize_prose_punctuation(
             result, (conversation or {}).get("harness", {}).get("context", {}))
@@ -4632,7 +4654,7 @@ class DitadoLocalApp:
         if not selection_ready:
             self.agent_selection_cancelled.set()
         selection = (self.agent_selected_text or "") if selection_ready else ""
-        route = route_agent_request(spoken_text, selection, by_default)
+        route = route_agent_request(spoken_text, selection, by_default, self._classify_intent)
         if route is None and chat_conversation is not None:
             # Conversa aberta com o Fynd: continua com a confirmação pedida por ele
             # e com respostas curtas ("sim", "desfaz", "muda pra 15h"). Sem o
@@ -4735,17 +4757,18 @@ class DitadoLocalApp:
             return None
         return route["text"]
 
-    def _send_fynd_chat_turn(self, entry_id, conversation, text, profile_path):
-        def run():
-            try:
-                reply = self.fynd.turn(text)
-                updated = fynd_conversation(conversation, text, reply)
-                self.events.put(("agent_chat_reply", (entry_id, reply.reply, updated, profile_path)))
-            except Exception as error:
-                message = str(error) if isinstance(error, FyndError) else "O Fynd não respondeu. Tente de novo."
-                self.events.put(("fynd_chat_error", (entry_id, message)))
+    def _fynd_chat_turn_now(self, entry_id, conversation, text, profile_path):
+        try:
+            reply = self.fynd.turn(text)
+            updated = fynd_conversation(conversation, text, reply)
+            self.events.put(("agent_chat_reply", (entry_id, reply.reply, updated, profile_path)))
+        except Exception as error:
+            message = str(error) if isinstance(error, FyndError) else "O Fynd não respondeu. Tente de novo."
+            self.events.put(("fynd_chat_error", (entry_id, message)))
 
-        threading.Thread(target=run, daemon=True).start()
+    def _send_fynd_chat_turn(self, entry_id, conversation, text, profile_path):
+        threading.Thread(target=lambda: self._fynd_chat_turn_now(entry_id, conversation, text, profile_path),
+                         daemon=True).start()
 
     def _show_fynd_chat_error(self, payload):
         entry_id, message = payload
@@ -5155,6 +5178,12 @@ class DitadoLocalApp:
         corrections = self.config.get("corrections", [])
         def run_follow_up():
             try:
+                if (conversation is None or not is_fynd_conversation(conversation)) \
+                        and self._fynd_by_default() and needs_intent_check(instruction) \
+                        and getattr(self, "fynd", None) is not None and self.fynd.is_connected() \
+                        and route_agent_request(instruction, "", True, self._classify_intent) is not None:
+                    self._fynd_chat_turn_now(entry_id, conversation, instruction.strip(), profile_path)
+                    return
                 if attachment_paths:
                     from ditado_attachments import read_attachment, normalize_attachments
                     options["attachments"] = normalize_attachments([read_attachment(p) for p in attachment_paths])
@@ -5162,11 +5191,13 @@ class DitadoLocalApp:
                     result, updated = self.ollama.start_free_conversation(instruction, **options)
                 else:
                     result, updated = self.ollama.continue_selected_text_conversation(conversation, instruction, **options)
-                fynd_reply = self._reroute_local_reply_to_fynd(instruction, result)
-                if fynd_reply is not None:
-                    rerouted = fynd_conversation(None, instruction.strip(), fynd_reply)
-                    self.events.put(("agent_chat_reply", (entry_id, fynd_reply.reply, rerouted, profile_path)))
+                claim = self._resolve_local_claim(instruction, result)
+                if claim and claim[0] == "fynd":
+                    rerouted = fynd_conversation(None, instruction.strip(), claim[1])
+                    self.events.put(("agent_chat_reply", (entry_id, claim[1].reply, rerouted, profile_path)))
                     return
+                if claim:
+                    result = claim[1]
                 result = apply_custom_corrections(
                     result,
                     corrections,

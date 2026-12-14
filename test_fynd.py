@@ -647,8 +647,9 @@ class AppRoutingTests(unittest.TestCase):
             worker.call_args.kwargs["target"]()
         event, payload = app.events.get_nowait()
         self.assertEqual("agent_chat_reply", event)
-        self.assertEqual(fynd.LOCAL_TASK_NOTICE, payload[1])
-        self.assertEqual(fynd.LOCAL_TASK_NOTICE, payload[2]["messages"][-1]["content"])
+        notice = "Nada foi salvo. Para guardar no Fynd, comece o pedido com \"Fynd\"."
+        self.assertEqual(notice, payload[1])
+        self.assertEqual(notice, payload[2]["messages"][-1]["content"])
 
     # Fynd como destino padrão do modo agente (decisão de 14/12/2026)
 
@@ -779,6 +780,113 @@ class AppRoutingTests(unittest.TestCase):
         self.assertEqual("agent_chat_reply", event)
         self.assertEqual("Criei Reunião às 14h.", payload[1])
         self.assertEqual("fynd", payload[2]["kind"])
+
+    # Bug de 14/12/2026: "Anota para eu comer salada hoje de noite." respondeu
+    # "Anotado:" pelo Ollama e nada foi gravado no Fynd.
+
+    TO_FYND = ("Anota para eu comer salada hoje de noite.",
+               "anota aí que preciso comprar ração",
+               "não deixa eu esquecer de pagar o contador sexta",
+               "coloca pra eu ligar pro João amanhã")
+    STAY_LOCAL = (("me dá ideias de salada para hoje à noite", ""),
+                  ("melhora esse texto", "Texto selecionado qualquer"),
+                  ("escreve um e-mail chamando o time pra reunião de sexta", ""),
+                  ("qual a capital da Austrália?", ""))
+
+    def free_conversation(self, request, reply):
+        return normalize_agent_conversation({
+            "kind": "free", "version": fynd.AGENT_CONVERSATION_VERSION, "original_text": "",
+            "system_prompt": "Agente local", "rules_context": "",
+            "messages": [{"role": "user", "content": request},
+                         {"role": "assistant", "content": reply}]})
+
+    def test_save_intent_goes_to_fynd_from_hotkey(self):
+        for spoken in self.TO_FYND:
+            app = self.transcribing_app(spoken)
+            app.ollama = Mock()
+            app.fynd.turn.return_value = fynd.FyndReply({"reply": "Criei a tarefa."})
+            events = self.hotkey_events(app)
+            app.fynd.turn.assert_called_once_with(spoken)
+            self.assertEqual("fynd_hotkey_reply", events[-1][0], spoken)
+            app.ollama.start_free_conversation.assert_not_called()
+
+    def test_save_intent_goes_to_fynd_from_agent_window(self):
+        for typed in self.TO_FYND:
+            app = self.chat_app()
+            with patch.object(self.ui.threading, "Thread") as worker:
+                app._send_agent_chat_follow_up("draft:1", None, typed)
+                worker.call_args.kwargs["target"]()
+            app.fynd.turn.assert_called_once_with(typed)
+            app.ollama.start_free_conversation.assert_not_called()
+
+    def test_general_requests_stay_local_from_hotkey_and_window(self):
+        for request, selection in self.STAY_LOCAL:
+            app = self.app(selection=selection)
+            app.config = self.config()
+            app.ollama = Mock()
+            app.ollama.chat.return_value = "local"
+            self.assertIsNone(app._fynd_request_for_agent(request), request)
+            if not selection:
+                self.assertIsNone(app._fynd_text_for_chat(None, request), request)
+            app.fynd.turn.assert_not_called()
+
+    def test_local_anotado_never_reaches_the_screen_hotkey(self):
+        app = self.transcribing_app("Organiza meu jantar de hoje")
+        app.ollama = Mock()
+        app.ollama.chat.return_value = "local"
+        app.capture_error = ""
+        app.config.get_skills.return_value = []
+        app.config.get_rules.return_value = []
+        app.ollama.start_free_conversation.return_value = (
+            "Anotado: vou comer salada hoje à noite.",
+            self.free_conversation("Organiza meu jantar de hoje", "Anotado: vou comer salada hoje à noite."))
+        app.fynd.turn.return_value = fynd.FyndReply({"reply": "Criei Comer salada, hoje às 20h."})
+        events = self.hotkey_events(app)
+        shown = [str(payload) for _event, payload in events]
+        self.assertFalse(any("Anotado" in text for text in shown))
+        app.fynd.turn.assert_called_once_with("Organiza meu jantar de hoje")
+        self.assertEqual("fynd_hotkey_reply", events[-1][0])
+        self.assertEqual("Criei Comer salada, hoje às 20h.", events[-1][1][2])
+
+    def test_local_anotado_never_reaches_the_screen_window(self):
+        cases = (
+            (True, None, "Criei Comer salada, hoje às 20h."),
+            (False, None, "Nada foi salvo. " + fynd.FYND_CONNECT_NOTICE),
+            (True, fynd.FyndError("O Fynd não respondeu. Tente de novo."),
+             "Nada foi salvo: O Fynd não respondeu. Tente de novo."),
+        )
+        for connected, failure, expected in cases:
+            app = self.chat_app()
+            app.fynd.is_connected.return_value = connected
+            app.ollama.chat.return_value = "local"
+            app.ollama.start_free_conversation.return_value = (
+                "Anotado: vou comer salada hoje à noite.",
+                self.free_conversation("Organiza meu jantar de hoje", "Anotado: vou comer salada hoje à noite."))
+            if failure:
+                app.fynd.turn.side_effect = failure
+            else:
+                app.fynd.turn.return_value = fynd.FyndReply({"reply": expected})
+            with patch.object(self.ui.threading, "Thread") as worker:
+                app._send_agent_chat_follow_up("draft:1", None, "Organiza meu jantar de hoje")
+                worker.call_args.kwargs["target"]()
+            event, payload = app.events.get_nowait()
+            self.assertEqual("agent_chat_reply", event)
+            self.assertEqual(expected, payload[1])
+            self.assertNotIn("Anotado", str(payload))
+
+    def test_drafts_may_say_anotei(self):
+        self.assertFalse(fynd.claims_task_action("Oi Ana, anotei seu pedido e retorno amanhã.", writing=True))
+        self.assertTrue(fynd.claims_task_action("Anotado: vou comer salada hoje à noite."))
+        self.assertFalse(fynd.claims_task_action("Nada foi salvo. " + fynd.FYND_CONNECT_NOTICE))
+
+    def test_obligation_with_date_uses_closed_classifier(self):
+        text = "preciso pagar o boleto amanhã"
+        self.assertIsNotNone(fynd.route_agent_request(text, "", True, lambda _t: "fynd"))
+        self.assertIsNone(fynd.route_agent_request(text, "", True, lambda _t: "local"))
+        def broken(_t):
+            raise RuntimeError("ollama fora")
+        self.assertIsNone(fynd.route_agent_request(text, "", True, broken))
+        self.assertIsNone(fynd.route_agent_request("qual a capital da Austrália?", "", True, lambda _t: "fynd"))
 
     def test_chat_turn_error_is_shown_verbatim(self):
         app = self.app()

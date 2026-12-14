@@ -1324,8 +1324,8 @@ class AgentConversationTests(unittest.TestCase):
         events = self.run_hotkey(app)
         _conversation, reply, _elapsed, _profile = next(
             payload for event, payload in events if event == "free_hotkey_reply")
-        from ditado_fynd import LOCAL_TASK_NOTICE
-        self.assertEqual(LOCAL_TASK_NOTICE, reply)
+        from ditado_fynd import FYND_CONNECT_NOTICE
+        self.assertEqual("Nada foi salvo. " + FYND_CONNECT_NOTICE, reply)
 
     def test_agent_hotkey_capture_failure_is_still_reported(self):
         app = self.hotkey_app("Deixe mais direto.",
