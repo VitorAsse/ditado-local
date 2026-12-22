@@ -2,6 +2,17 @@
 
 Todas as alterações relevantes serão documentadas neste arquivo.
 
+## 0.4.25 - 2026-12-22
+
+- Correção rápida troca o texto na hora: salvar não redesenha mais a lista inteira, que
+  travava a tela por segundos com muitas correções.
+- A troca no lugar funciona quando a seleção é lida pela área de transferência e preserva
+  o espaço que o duplo clique inclui.
+- Sem nada selecionado, a última ocorrência inteira da forma errada no campo em foco é
+  localizada e substituída.
+- A dica de grafia enviada ao Whisper respeita o limite do modelo; antes, as correções
+  mais novas eram descartadas em silêncio.
+
 ## 0.4.24 - 2026-12-14
 
 - Pedido para guardar algo vai ao Fynd sem dizer "Fynd": "anota pra eu comer salada hoje
