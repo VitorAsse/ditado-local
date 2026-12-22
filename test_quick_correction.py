@@ -175,10 +175,10 @@ class QuickCorrectionTests(unittest.TestCase):
             dialog = QuickCorrectionDialog(root, 'exmplo', (50, 50), save, on_saved=apply)
             dialog.open_form()
             dialog.correct.insert(0, 'exemplo')
-            apply.side_effect = lambda correct: self.assertFalse(dialog.is_open())
+            apply.side_effect = lambda wrong, correct: self.assertFalse(dialog.is_open())
             dialog.submit()
             save.assert_called_once_with('exmplo', 'exemplo')
-            apply.assert_called_once_with('exemplo')
+            apply.assert_called_once_with('exmplo', 'exemplo')
             dialog.close()
             apply.assert_called_once()
         finally:
@@ -198,6 +198,22 @@ class QuickCorrectionTests(unittest.TestCase):
             dialog.close()
         finally:
             destroy_test_root(root)
+
+    def test_apply_keeps_spacing_and_finds_word_without_selection(self):
+        app = object.__new__(ui.DitadoLocalApp)
+        app.closing = False
+        app.history = SimpleNamespace(path='profile')
+        app.events = queue.Queue()
+        app.desktop = Mock()
+        app.desktop.basic_focus.return_value = SimpleNamespace(window=1)
+        app.desktop.replace_selected_text.return_value = True
+        app.desktop.select_occurrence.return_value = 'Exmplo'
+        for original, expected in (('exmplo ', 'exemplo '), ('', 'exemplo')):
+            app._apply_quick_correction('profile', 'target', original, 'exmplo', 'exemplo')
+            self.assertTrue(app.events.get(timeout=5)[1][1])
+            args = app.desktop.replace_selected_text.call_args.args
+            self.assertEqual((original or 'Exmplo', expected), args[1:3])
+        app.desktop.select_occurrence.assert_called_once()
 
     def test_late_replacement_after_profile_switch_does_not_touch_clipboard(self):
         app = object.__new__(ui.DitadoLocalApp)

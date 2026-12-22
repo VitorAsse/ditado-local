@@ -74,6 +74,13 @@ class TranscriptionFidelityTests(unittest.TestCase):
         self.assertIn('Acme, webhook', prompt)
         self.assertEqual(corrections, [{'wrong': 'acme', 'correct': 'Acme'}])
 
+    def test_prompt_keeps_newest_corrections_within_whisper_limit(self):
+        corrections = [{'wrong': f'w{i}', 'correct': f'Correção número {i}'} for i in range(140)]
+        prompt = correction_prompt(corrections, [f'Termo {i}' for i in range(60)], 'pt')
+        self.assertIn('Correção número 0,', prompt)
+        self.assertIn('Termo 0', prompt)
+        self.assertLess(len(prompt), 620)
+
     def test_rewrite_rejects_new_causation_between_independent_facts(self):
         source = 'Não publique. O teste no staging falhou.'
         request = 'Reescreva em português.'

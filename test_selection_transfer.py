@@ -25,6 +25,14 @@ class SelectionTransferTests(unittest.TestCase):
             text, target = desktop.capture_selection(FocusTarget(1, 2), threading.Event())
         self.assertEqual('Selected\r\nparagraph', text)
         desktop._shortcut.assert_called_once_with('c')
+        # O campo em foco é editável, então a troca no lugar continua permitida.
+        self.assertTrue(target.editable)
+
+    def test_browser_fallback_on_read_only_focus_stays_read_only(self):
+        desktop = self.desktop()
+        desktop.selected_text.return_value = ('', FocusTarget(1, 2, (3,), False))
+        with patch('ditado_desktop.pyperclip.paste', return_value='page text'):
+            _, target = desktop.capture_selection(FocusTarget(1, 2), threading.Event())
         self.assertFalse(target.editable)
 
     def test_unchanged_clipboard_never_returns_stale_text(self):

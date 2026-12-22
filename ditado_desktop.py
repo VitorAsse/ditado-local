@@ -1,5 +1,6 @@
 """Windows selection and focused-edit checks. No synthetic activation keys or focus changes."""
 import ctypes
+import re
 import threading
 import time
 import pyperclip
@@ -249,7 +250,7 @@ class DesktopTextAccess:
             # Copy can originate from a document selection rather than its focused
             # web input. Only native edit controls make that fallback unambiguous.
             return text, FocusTarget(snapshot.window, snapshot.control, snapshot.runtime_id,
-                                     self.native_edit(snapshot) is True)
+                                     self.native_edit(snapshot) is True or snapshot.editable)
 
     def _shortcut(self, letter):
         self.keyboard.press(keyboard.Key.ctrl)
@@ -259,16 +260,49 @@ class DesktopTextAccess:
         finally:
             self.keyboard.release(keyboard.Key.ctrl)
 
+    def select_occurrence(self, target, wrong, cancelled):
+        """Seleciona a última ocorrência inteira de `wrong` no campo editável em foco."""
+        if not target or not wrong or cancelled.is_set() or not self._return_to(target):
+            return ""
+        try:
+            with self.automation() as (client, module):
+                element = self._focused_element(client, target)
+                if element is None or not self._editable(element, module):
+                    return ""
+                if target.runtime_id and tuple(element.GetRuntimeId()) != target.runtime_id:
+                    return ""
+                pattern = element.GetCurrentPattern(module.UIA_TextPatternId).QueryInterface(module.IUIAutomationTextPattern)
+                found = pattern.DocumentRange.FindText(wrong, True, True)
+                if not found:
+                    return ""
+                around = found.Clone()
+                around.MoveEndpointByUnit(module.TextPatternRangeEndpoint_Start, module.TextUnit_Character, -1)
+                around.MoveEndpointByUnit(module.TextPatternRangeEndpoint_End, module.TextUnit_Character, 1)
+                if not re.search(rf"(?<!\w){re.escape(wrong)}(?!\w)", around.GetText(-1), re.IGNORECASE):
+                    return ""  # pedaço de outra palavra
+                found.Select()
+                return found.GetText(-1)
+        except Exception:
+            return ""
+
+    def _return_to(self, target):
+        """Volta ao app de origem e espera o foco do campo ser restaurado."""
+        if not self.user32.SetForegroundWindow(target.window) and not self.same_window(target):
+            return False
+        deadline = time.monotonic() + 0.5
+        while not self.same_window(target):
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.015)
+        return True
+
     def replace_selected_text(self, target, original, replacement, cancelled):
         """Replace only the still-selected text in the original editable control."""
         if not target or not original or cancelled.is_set():
             return False
-        if not target.editable and self.native_edit(target) is not True:
-            return False
-        if not self.user32.SetForegroundWindow(target.window) and not self.same_window(target):
-            return False
         # The original control retains its caret/selection while the popup is open.
-        if not self.same_window(target):
+        # The live check below decides editability; the gesture snapshot may lack it.
+        if not self._return_to(target):
             return False
         current = self.describe_focus(target)
         if not current.editable or current.protected:

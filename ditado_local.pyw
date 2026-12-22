@@ -3000,8 +3000,8 @@ class DitadoLocalApp:
         dialog = QuickCorrectionDialog(
             self.root, text, request[2],
             lambda wrong, correct: self._save_quick_correction(request[1], wrong, correct), hint,
-            on_saved=lambda correct: self._apply_quick_correction(
-                request[1], snapshots[0] if snapshots else request[3], text, correct))
+            on_saved=lambda wrong, correct: self._apply_quick_correction(
+                request[1], snapshots[0] if snapshots else request[3], text, wrong, correct))
         self.quick_correction_dialog = dialog
         def check_closed():
             if not dialog.is_open():
@@ -3010,7 +3010,7 @@ class DitadoLocalApp:
                 self.root.after(250, check_closed)
         check_closed()
 
-    def _apply_quick_correction(self, profile, target, original, correct):
+    def _apply_quick_correction(self, profile, target, original, wrong, correct):
         if profile != str(self.history.path) or self.closing:
             return
         if getattr(self, "quick_replacement", None):
@@ -3023,7 +3023,14 @@ class DitadoLocalApp:
             applied = False
             try:
                 if self.desktop.basic_focus().window == foreground:
-                    applied = self.desktop.replace_selected_text(target, original, correct, cancellation)
+                    # Sem seleção, localiza a forma errada no campo em foco.
+                    selected = original or self.desktop.select_occurrence(target, wrong, cancellation)
+                    fixed = apply_custom_corrections(selected, [{"wrong": wrong, "correct": correct}])
+                    if fixed == selected:
+                        # Preserva o espaço que o duplo clique inclui na seleção.
+                        lead = selected[:len(selected) - len(selected.lstrip())]
+                        fixed = lead + correct + selected[len(selected.rstrip()):]
+                    applied = self.desktop.replace_selected_text(target, selected, fixed, cancellation)
             except Exception:
                 pass
             self.events.put(("quick_correction_applied", (request, applied, correct)))
@@ -3099,9 +3106,16 @@ class DitadoLocalApp:
         return True
 
     def _rebuild_corrections(self):
-        for child in self.corrections_frame.winfo_children():
-            child.destroy()
+        # Só cria/remove o que mudou: redesenhar 140 linhas travava a tela por segundos.
         corrections = self.config.get("corrections", [])
+        keys = [(item.get("wrong", ""), item.get("correct", "")) for item in corrections]
+        previous = getattr(self, "correction_rows", {})
+        rows = {key: previous[key] for key in keys if key in previous}
+        kept = set(rows.values())
+        for child in self.corrections_frame.winfo_children():
+            if child not in kept:
+                child.destroy()
+        self.correction_rows = rows
         if not corrections:
             ctk.CTkLabel(
                 self.corrections_frame,
@@ -3109,9 +3123,14 @@ class DitadoLocalApp:
                 text_color="#777784",
             ).pack(pady=20)
             return
-        for item in corrections:
+        below = None
+        for key, item in zip(reversed(keys), reversed(corrections)):
+            if key in rows:
+                below = rows[key]
+                continue
             row = ctk.CTkFrame(self.corrections_frame, fg_color="#1A1A21", corner_radius=11)
-            row.pack(fill="x", pady=4, padx=4)
+            row.pack(fill="x", pady=4, padx=4, **({"before": below} if below else {}))
+            rows[key] = below = row
             ctk.CTkLabel(
                 row,
                 text=item.get("wrong", ""),

@@ -159,9 +159,9 @@ class QuickCorrectionDialog:
             return 'break'
         self.saved = True
         if self.on_saved:
-            correct = self.correct.get().strip()
+            wrong, correct = self.wrong.get().strip(), self.correct.get().strip()
             self.close()
-            self.on_saved(correct)
+            self.on_saved(wrong, correct)
             return 'break'
         self.wrong.configure(state='disabled')
         self.correct.configure(state='disabled')

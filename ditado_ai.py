@@ -57,7 +57,7 @@ def apply_custom_corrections(text, corrections):
     return result
 
 
-def transcription_vocabulary(corrections, vocabulary=()):
+def transcription_vocabulary(corrections, vocabulary=(), limit=100):
     """Recognition hints are separate from mandatory text replacements."""
     forms = [item.get("correct", "").strip() for item in corrections
              if isinstance(item, dict) and isinstance(item.get("correct"), str)]
@@ -67,11 +67,31 @@ def transcription_vocabulary(corrections, vocabulary=()):
         if term and len(term) <= 100 and term.casefold() not in seen:
             unique.append(term)
             seen.add(term.casefold())
-    return unique[:100]
+    return unique[:limit]
+
+
+# Whisper lê só os últimos 223 tokens da dica e descarta o começo em silêncio.
+PROMPT_TERMS_CHARS = 470
+
+
+def _terms_that_fit(corrections, vocabulary):
+    """Alterna correções (mais novas primeiro) e vocabulário até encher o limite."""
+    queues = [transcription_vocabulary(corrections), transcription_vocabulary((), vocabulary)]
+    chosen, used = set(), 0
+    for index in range(max(map(len, queues))):
+        for queue in queues:
+            if index >= len(queue) or queue[index].casefold() in chosen:
+                continue
+            size = len(queue[index]) + 2
+            if used + size <= PROMPT_TERMS_CHARS:
+                chosen.add(queue[index].casefold())
+                used += size
+    return [term for term in transcription_vocabulary(corrections, vocabulary, limit=None)
+            if term.casefold() in chosen]
 
 
 def correction_prompt(corrections, vocabulary=(), language=None):
-    unique_terms = transcription_vocabulary(corrections, vocabulary)
+    unique_terms = _terms_that_fit(corrections, vocabulary)
     language_hint = (
         "Português brasileiro com termos técnicos em inglês, preservando suas grafias. "
         if language == "pt" else ""
